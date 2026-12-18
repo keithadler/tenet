@@ -38,18 +38,18 @@ OK: 766950 checked in 10758 modules, 0 failed, 10758 modules mapped, 398.0s, 12 
 
 ## Status
 
-Version 0.11. Every rule of the reference kernel has a counterpart here. Tenet checks all
+Version 0.11.6 (17 December 2026; [changelog](CHANGELOG.md)). Every rule of the reference kernel has a counterpart here. Tenet checks all
 of Mathlib and its dependencies, 765,497 declarations in 10,726 modules, directly from the
 compiled `.olean` files in about six minutes on a laptop, with zero failures, deriving
 the recursors itself and comparing them field for field against Lean's own.
 
 Read alone that is a claim about agreement, not about soundness. A kernel whose check
 returns `true` reports zero failures on all of Mathlib too, in less time, so the number
-only means something next to what gets rejected. Tenet rejects all nine exports in
+only means something next to what gets rejected. Tenet rejects all 14 exports in
 [`tests/fixtures/invalid`](tests/fixtures/invalid), a committed corpus of well-formed
 files written to be wrong in a particular way: `Type : Type`, a non-positive inductive, a
 `Prop` eliminating into `Sort u`, a theorem proved by itself, a swapped proof, a squatted
-reserved namespace, a claim laundered through compiled code, and all three soundness bugs
+reserved namespace, a claim laundered through compiled code, and all five soundness bugs
 ever found in this checker, kept as permanent regression cases. Each is rejected at the one declaration the manifest names,
 with everything before it accepted, and the ones targeting an optional defense are
 **accepted in full when that defense is switched off**, which is what stops the corpus
@@ -246,7 +246,7 @@ prover; this project only reads its export format.
 | Lean | 4.37.0-rc1, 4.36.0, 4.35.0, 4.34.1, 4.34.0, 4.33.1, 4.28.0, 4.24.0, 4.16.0, 4.12.0 | each toolchain's whole `Init` library checked in place, every push |
 | .NET | 10 (ships), 11 RC1 (tracked) | built and tested on both; 10 is the active LTS |
 | Platforms | Linux, macOS, Windows | build and test on every push |
-| Mathlib | master, on Lean 4.35.0-rc1 | 766,950 declarations, 0 failures, checked nightly |
+| Mathlib | master, on Lean 4.37.0 | 816,194 declarations in 11,321 modules, 0 failures (17 December 2026), checked nightly |
 
 .NET 11 is tracked rather than targeted. It is a release candidate on the short-term support
 track, and the one difference that mattered was a default rather than the runtime: it turns on
@@ -358,6 +358,7 @@ Tenet reads export format 3.x (NDJSON), both the current 3.1 layout and the 3.0 
 | | |
 | --- | --- |
 | `tenet check FILE` | check every declaration of an export, a `.olean` module, or a built Lake project directory; `--jobs N` (default: all cores), `--only a,b`, `--fail-fast`, `--low-memory`, `--report out.json`, `--stats`, `--slow SECONDS`, `--verbose`, `--quiet` |
+| `--trace OUT.ndjson` | on `check`, for export files: record the derivation behind every accepted declaration, for [tenet-zfc](https://github.com/keithadler/tenet-zfc) |
 | `tenet info FILE` | metadata and counts |
 | `tenet why TARGET NAME` | the chain from a declaration to each assumption it rests on, module by module |
 | `tenet crosscheck EXPORT OLEAN` | what the `.olean` reader decodes, against Lean's own exporter |
@@ -521,6 +522,12 @@ A checker that accepted everything would produce the same clean output, so:
   name alone, so a file declaring `Nat.add := fun a b => a` made the checker accept `2 + 2 = 4`
   and reject `2 + 2 = 2`. Both were found by reading what another checker checks, both were fixed
   in 0.9.0, and both have regression tests that reproduce them with the defense switched off.
+  The fix for the second was itself incomplete until 0.11.6. `Nat.div`, `mod`, `gcd`, the bitwise
+  operations and the shifts have no defining equations to state over free variables, so they are
+  tested at sample values, and the test used the shortcut it was testing: a `Nat.div` that always
+  answers 17 passed, and `Nat.div 17 5` computed to 3. Mr-Nobody-Anonymous found it by reading the
+  source ([#7](https://github.com/keithadler/tenet/pull/7)). The samples are now evaluated by
+  unfolding, with every shortcut off.
   Every name the kernel hardcodes is now read out of its own source by a test and has to be
   accounted for, so a new assumption cannot be added without an attack being written for it.
 
@@ -553,7 +560,7 @@ No kernel can do this for you. Tenet can tell you where to look.
 ### What this says about Lean
 
 **Every bug this project has found has been in Tenet.** Two from the differential comparison with
-Lean's kernel, three more from older toolchains, `.olean` fuzzing and profiling, three soundness
+Lean's kernel, three more from older toolchains, `.olean` fuzzing and profiling, five soundness
 bugs from hostile files, a reader that demanded more of the export format than the format
 demands, and one that accepted an empty export as "OK: 0 checked". Across all of Mathlib and its
 dependencies, about 140,000 deliberately damaged declarations compared verdict by verdict against
