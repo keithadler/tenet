@@ -109,6 +109,25 @@
       "defenseOff": null,
       "found": "lean4#16489, fixed in Lean 4.37 by lean4#16512, which called it benign. Lean 4.37.0-rc1 rejects the declaration with the same message; Lean 4.36.0 accepted the inductive type. Tenet rejected this file before it had the up-front check as well, when the constructor's type reached the type checker, so the case pins the verdict and not the new check: removing the check leaves it rejected.",
       "outcome": "rejected"
+    },
+    {
+      "file": "sampled-primitive-body.ndjson",
+      "why": "Declares Nat.div at the right type with the body fun a b => 17, then bad : P 3 := h where h : P (Nat.div 17 5). Division has no clause form, so it is checked at sample values; evaluating the samples with the shortcut under test confirms any body, and Nat.div 17 5 then computes to 3.",
+      "rejects": "bad",
+      "defenseOff": "TENET_NO_PRIMITIVE_CHECK",
+      "found": "Real bug, found by Mr-Nobody-Anonymous reading the source (keithadler/tenet#7, keithadler/tenet-hs#1). The flag that should have turned every shortcut off while a primitive is checked turned every shortcut on.",
+      "outcome": "rejected"
+    },
+    {
+      "file": "nested-in-nonuniform.ndjson",
+      "why": "inductive Box (a : Type) with mk : Box (Box a) -> Box a, which is invalid, then inductive Rose with node : Box Rose -> Rose. Checking goes on past Box, and translating Rose needs auxiliary types for Box Rose, Box (Box Rose) and so on without end.",
+      "rejects": "Box",
+      "defenseOff": null,
+      "found": "The arena's bugs/nested-in-nonuniform, by lsb (leanprover/lean-kernel-arena#474, Apache-2.0). The checker never finished.",
+      "outcome": "rejected",
+      "cascade": [
+        "Rose"
+      ]
     }
   ]
 }

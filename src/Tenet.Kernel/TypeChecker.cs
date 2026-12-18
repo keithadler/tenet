@@ -30,8 +30,8 @@ public sealed class TypeChecker
     private long _unfolds;
 
     /// <summary>
-    /// Take the accelerated paths on the name alone, without checking the primitive's equations. Set while those
-    /// equations are themselves being checked, so a primitive cannot license itself.
+    /// Take no accelerated path at all. Set while a primitive's equations or samples are themselves being checked: the
+    /// samples are evaluated, and evaluating them by the shortcut would confirm any body whatever.
     /// </summary>
     public bool SkipPrimitives { get; init; }
 
@@ -508,7 +508,7 @@ public sealed class TypeChecker
         if (e.Value is NatLiteral n)
         {
             CheckNatSize(n.Value.GetByteCount());
-            if (!SkipPrimitives && !Env.PrimitiveOk(Primitive.NatLiteralType))
+            if (!Env.PrimitiveOk(Primitive.NatLiteralType))
             {
                 throw new KernelException(
                     "a numeric literal needs Nat to be the inductive type it denotes, with constructors "
@@ -973,7 +973,7 @@ public sealed class TypeChecker
     /// dispatching on the name alone lets an export declare <c>Nat.add</c> as something else and have the kernel
     /// compute addition anyway.
     /// </summary>
-    private bool Shortcut(Primitive p) => SkipPrimitives || Env.PrimitiveOk(p);
+    private bool Shortcut(Primitive p) => !SkipPrimitives && Env.PrimitiveOk(p);
 
     private Expr? ReduceNat(Expr e)
     {

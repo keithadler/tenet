@@ -1220,6 +1220,7 @@ public static class Inductive
                 Expr auxI = Expr.MkApp(Expr.Const(auxIName, _lvls), As);
                 return Expr.MkApp(auxI, args.AsSpan(iNparams));
             }
+            CheckUniform(iVal);
             Expr? result = null;
             // Copy every type J of the mutual block containing I as an auxiliary type.
             foreach (Name jName in iVal.All)
@@ -1251,6 +1252,47 @@ public static class Inductive
                 _newTypes.Add(new InductiveType(auxJName, auxJType, auxJCtors.ToArray()));
             }
             return result ?? throw new KernelException("internal error: nested inductive replacement produced no result");
+        }
+
+        /// <summary>
+        /// A container that was rejected is still installed when checking goes on past a failure, and one whose
+        /// constructors apply it to something built from its own parameters (<c>mk : Box (Box a) → Box a</c>) needs a
+        /// new auxiliary type for every one it gets, without end. A container that passed its own check has no such field.
+        /// </summary>
+        private void CheckUniform(InductiveInfo container)
+        {
+            int nparams = container.NumParams;
+            foreach (Name jName in container.All)
+            {
+                if (_env.Get(jName) is not InductiveInfo j)
+                {
+                    continue;
+                }
+                foreach (Name cName in j.Ctors)
+                {
+                    Expr t = _env.Get(cName).Type;
+                    int i = 0;
+                    for (; i < nparams && t is PiExpr pi; i++)
+                    {
+                        t = pi.Body;
+                    }
+                    if (i == nparams && ExprOps.Find(t, (s, off) => GrowsParams(s, off, container)))
+                    {
+                        throw new KernelException($"invalid nested inductive datatype '{jName}', its constructor '{cName}' applies it to arguments built from its own parameters");
+                    }
+                }
+            }
+        }
+
+        /// <summary>Does <c>e</c> apply a type of the block to a parameter that is built from one of the constructor's and is not just that one?</summary>
+        private static bool GrowsParams(Expr e, int offset, InductiveInfo container)
+        {
+            if (e is not AppExpr || e.GetAppFn() is not ConstExpr fn || !container.All.Any(n => n.Equals(fn.Name)))
+            {
+                return false;
+            }
+            e.GetAppArgs(out Expr[] args);
+            return args.Take(container.NumParams).Any(a => a is not BVarExpr && a.LooseBVarRange > offset);
         }
 
         private Expr ReplaceAllNested(LocalContext lctx, List<Expr> As, Expr e) => ExprOps.Replace(e, (t, _) => ReplaceIfNested(lctx, As, t));

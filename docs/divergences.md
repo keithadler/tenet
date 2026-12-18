@@ -56,7 +56,8 @@ and decides to do that from the name alone. Nothing checks that the constant cal
 
 **What Tenet does:** takes the shortcut only for a constant whose behavior it has checked. Eight primitives are
 checked against their defining equations over free variables (`add x 0 ≡ x`, `add x (succ y) ≡ succ (add x y)`, and
-so on); the rest are recursions with no clause form and are exercised at sampled values instead.
+so on); the rest are recursions with no clause form and are exercised at sampled values instead, evaluated by unfolding
+with every shortcut off.
 `Primitives.EquationsKnown` says which primitive got which. A constant that fails is unfolded rather than rejected,
 so an unusual but honest prelude is checked slowly instead of refused.
 

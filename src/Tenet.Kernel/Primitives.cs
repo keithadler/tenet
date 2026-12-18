@@ -157,8 +157,8 @@ public static class Primitives
             return false;
         }
 
-        // The equations run with the shortcut off, so a primitive cannot license itself. They are stated over
-        // free variables, which no shortcut can fire on anyway, but the flag makes that independent of that fact.
+        // The equations and samples run with every shortcut off, so a primitive cannot license itself. The equations
+        // are over free variables, which no shortcut can fire on anyway; the samples are literals, where it would.
         var tc = new TypeChecker(env) { SkipPrimitives = true };
         Expr f = Expr.Const(name, []);
         Expr x = tc.Lctx.MkLocalDecl(Name.Of("x"), nat);
