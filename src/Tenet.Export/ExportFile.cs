@@ -4,7 +4,11 @@ using Tenet.Kernel;
 namespace Tenet.Export;
 
 /// <summary>Version information from the export's leading <c>meta</c> line.</summary>
-public sealed record ExportMeta(string ExporterName, string ExporterVersion, string LeanVersion, string LeanGitHash, string FormatVersion);
+public sealed record ExportMeta(string ExporterName, string ExporterVersion, string LeanVersion, string LeanGitHash, string FormatVersion)
+{
+    /// <summary>Inductive types in this file carry the features Lean has declared since 4.38: format 3.2 and later.</summary>
+    public bool DeclaresFlags { get; init; }
+}
 
 /// <summary>One exported declaration, in the order the exporter wrote it.</summary>
 public abstract record ExportDecl
@@ -51,7 +55,7 @@ public sealed record ExportQuot(Name Name, Name[] LevelParams, Expr Type, QuotKi
     public override Name DisplayName => Name;
 }
 
-public sealed record ExportInductiveVal(Name Name, Name[] LevelParams, Expr Type, int NumParams, int NumIndices, Name[] All, Name[] Ctors, int NumNested, bool IsRec, bool IsUnsafe, bool IsReflexive);
+public sealed record ExportInductiveVal(Name Name, Name[] LevelParams, Expr Type, int NumParams, int NumIndices, Name[] All, Name[] Ctors, int NumNested, bool IsRec, bool IsUnsafe, bool IsReflexive, InductiveFlags? Flags = null);
 
 public sealed record ExportConstructorVal(Name Name, Name[] LevelParams, Expr Type, Name Induct, int Cidx, int NumParams, int NumFields, bool IsUnsafe);
 
@@ -70,6 +74,9 @@ public sealed record ExportInductive(ExportInductiveVal[] Types, ExportConstruct
 public sealed class ExportFile
 {
     public ExportMeta? Meta { get; internal set; }
+
+    /// <summary>Give <paramref name="env"/> the rules of the Lean that wrote this file.</summary>
+    public void UseRules(Tenet.Kernel.Environment env) => env.UseRulesOf(Meta?.LeanVersion, Meta?.DeclaresFlags ?? false);
     public List<Name> Names { get; } = new() { Name.Anonymous };
     public List<Level> Levels { get; } = new() { Level.Zero };
     public List<Expr> Exprs { get; } = new();

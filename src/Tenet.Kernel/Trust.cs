@@ -39,6 +39,14 @@ public static class Trust
         Name.Of("String"), Name.Of("String", "mk"), Name.Of("String", "ofList"),
         Name.Of("Char"), Name.Of("Char", "ofNat"),
         Name.Of("List"), Name.Of("List", "nil"), Name.Of("List", "cons"),
+        Name.Of("List", "append"), Name.Of("String", "utf8EncodeChar"),
+    ];
+
+    /// <summary>What a byte array literal denotes since Lean 4.38, and the operations computed on one.</summary>
+    public static readonly Name[] ByteArrayNames =
+    [
+        Name.Of("ByteArray"), Name.Of("ByteArray", "size"), Name.Of("ByteArray", "getAsNat!"),
+        Name.Of("Array"), Name.Of("Array", "mk"), Name.Of("UInt8"), Name.Of("UInt8", "ofNat"),
     ];
 
     /// <summary>The quotient block, and the <c>Eq</c> its types are stated against.</summary>
@@ -65,5 +73,5 @@ public static class Trust
 
     /// <summary>Every name above, in one list.</summary>
     public static IReadOnlyList<Name> Names { get; } =
-        [.. NatNames, .. BoolNames, .. StringNames, .. QuotNames, .. AnnotationNames, .. CompiledNames, NestedPrefix];
+        [.. NatNames, .. BoolNames, .. StringNames, .. ByteArrayNames, .. QuotNames, .. AnnotationNames, .. CompiledNames, NestedPrefix];
 }

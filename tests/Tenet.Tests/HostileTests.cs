@@ -161,6 +161,41 @@ public class HostileTests
         Assert.Throws<KernelException>(() => hostile.Add(S()));
     }
 
+    // ---------------------------------------------------------------- the literals of Lean 4.38
+
+    private static string[] Failures(string fixture)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "fixtures", fixture);
+        return Tenet.Export.ExportChecker.Check(Tenet.Export.NdjsonReader.ReadFile(path))
+            .Failures.Select(f => f.Name.ToString()).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>
+    /// Since 4.38 a string carries a proof that its bytes are valid, and the kernel gives every literal one. The file
+    /// decides what that proof is of. Here it says that the string is empty, `String.ofList` agrees, and `"ab"` would
+    /// be a proof of `False`. The honest file is the same one with `True` there and a working `String.ofList`; its encoder
+    /// is right for ASCII only, so `"ab"` is fine in it and `"é"` is not.
+    /// </summary>
+    [Fact]
+    public void AStringIsNotAProofOfWhateverStringCarries()
+    {
+        Assert.Equal(new[] { "boom" }, Failures("invalid/string-invariant.ndjson"));
+        Assert.Empty(WithoutDefenses(() => Failures("invalid/string-invariant.ndjson")));
+        Assert.Equal(new[] { "notAscii" }, Failures("flags438/honest-literals.ndjson"));
+        Assert.Empty(WithoutDefenses(() => Failures("flags438/honest-literals.ndjson")));
+    }
+
+    /// <summary>
+    /// `ByteArray.size` and `ByteArray.getAsNat!` are computed on a literal. In this file both are constantly zero, which
+    /// it proves, so computing the true answer from the name would contradict it.
+    /// </summary>
+    [Fact]
+    public void AnOperationOnBytesIsNotWhateverIsNamedAfterIt()
+    {
+        Assert.Equal(new[] { "getBoom", "sizeBoom" }, Failures("invalid/bytearray-operations.ndjson"));
+        Assert.Empty(WithoutDefenses(() => Failures("invalid/bytearray-operations.ndjson")));
+    }
+
     // ---------------------------------------------------------------- quotients, which are built rather than read
 
     /// <summary>

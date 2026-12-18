@@ -23,7 +23,7 @@ public class TrustSurfaceTests
     /// <summary>Binder and universe-parameter names. They label a bound variable and assert nothing about a file.</summary>
     private static readonly HashSet<string> Cosmetic = new(StringComparer.Ordinal)
     {
-        "α", "β", "a", "b", "f", "q", "r", "t", "u", "v", "x", "y", "_", "mk", "motive",
+        "α", "β", "a", "b", "c", "cs", "f", "i", "l", "q", "r", "s", "t", "u", "v", "x", "y", "_", "mk", "motive",
     };
 
     /// <summary>
@@ -74,6 +74,17 @@ public class TrustSurfaceTests
         ["List"] = "AStringExpandsThroughConstantsThatHaveToBeWhatTheyAreNamed",
         ["List.nil"] = "AStringExpandsThroughConstantsThatHaveToBeWhatTheyAreNamed",
         ["List.cons"] = "AStringExpandsThroughConstantsThatHaveToBeWhatTheyAreNamed",
+
+        ["List.append"] = "AStringIsNotAProofOfWhateverStringCarries",
+        ["String.utf8EncodeChar"] = "AStringIsNotAProofOfWhateverStringCarries",
+
+        ["ByteArray"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
+        ["ByteArray.size"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
+        ["ByteArray.getAsNat!"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
+        ["Array"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
+        ["Array.mk"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
+        ["UInt8"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
+        ["UInt8.ofNat"] = "AnOperationOnBytesIsNotWhateverIsNamedAfterIt",
 
         ["Quot"] = "QuotientReductionNeedsTheRealQuotientBlock",
         ["Quot.mk"] = "QuotientReductionNeedsTheRealQuotientBlock",

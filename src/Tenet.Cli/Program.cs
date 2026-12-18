@@ -463,7 +463,7 @@ internal static class Program
         var sw = Stopwatch.StartNew();
         ExportFile file = NdjsonReader.ReadFile(args[0]);
         var exported = new Environment();
-        exported.UseRulesOf(file.Meta?.LeanVersion);
+        file.UseRules(exported);
         foreach (ExportDecl d in file.Decls)
         {
             ExportChecker.AddUnchecked(exported, d);
@@ -898,7 +898,7 @@ internal static class Program
         }
         ExportFile file = NdjsonReader.ReadFile(path);
         var env = new Environment();
-        env.UseRulesOf(file.Meta?.LeanVersion);
+        file.UseRules(env);
         foreach (ExportDecl d in file.Decls)
         {
             ExportChecker.AddUnchecked(env, d);
@@ -1539,7 +1539,7 @@ internal static class Program
                 Console.WriteLine($"  := {op.OpaqueValue}");
                 break;
             case InductiveInfo ind:
-                Console.WriteLine($"  params {ind.NumParams}, indices {ind.NumIndices}, ctors [{string.Join(", ", ind.Ctors.Select(x => x.ToString()))}], rec {(ind.IsRec ? "true" : "false")}, reflexive {(ind.IsReflexive ? "true" : "false")}, nested {ind.NumNested}");
+                Console.WriteLine($"  params {ind.NumParams}, indices {ind.NumIndices}, ctors [{string.Join(", ", ind.Ctors.Select(x => x.ToString()))}], rec {(ind.IsRec ? "true" : "false")}, {(ind.Flags is InductiveFlags fl ? $"features {fl}" : $"reflexive {(ind.IsReflexive ? "true" : "false")}")}, nested {ind.NumNested}");
                 break;
             case ConstructorInfo ctor:
                 Console.WriteLine($"  of {ctor.Induct}, index {ctor.Cidx}, params {ctor.NumParams}, fields {ctor.NumFields}");

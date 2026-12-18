@@ -285,6 +285,12 @@ internal static class Program
                 Console.WriteLine("  note: this variant carries a max-imax-swap mutation; disagreements whose universe levels print an `imax` are usually");
                 Console.WriteLine("        the reference's pointer-identity level rewriting, not a kernel difference (docs/testing.md, triage)");
             }
+            if ((tenetAcceptsLeanRejects.Count > 0 || tenetRejectsLeanAccepts.Count > 0) && applied.Any(a => a.StartsWith("ind-", StringComparison.Ordinal)))
+            {
+                Console.WriteLine("  note: this variant damages what an inductive type says of itself. If both reject that type, it is still installed as");
+                Console.WriteLine("        written, and Lean then believes its features where Tenet asks again whether its shape allows them, so what");
+                Console.WriteLine("        uses it can differ (docs/testing.md, triage)");
+            }
             if (tenetAcceptsLeanRejects.Count == 0 && tenetRejectsLeanAccepts.Count == 0 && !keep)
             {
                 File.Delete(path);
@@ -511,6 +517,8 @@ internal static class Mutator
         ("ind-numnested", IndNumNested),                 // nested-inductive metadata: comparison must fail
         ("ind-isrec", IndIsRec),                         // recursiveness metadata: comparison must fail
         ("ind-isreflexive", IndIsReflexive),             // reflexivity metadata: comparison must fail
+        ("ind-feature", IndFeature),                     // a feature of an inductive type (Lean 4.38) claimed or denied: both must agree
+        ("bytes-literal", BytesLiteral),                 // a byte array literal (Lean 4.38) changes value
         ("rec-numminors", RecNumMinors),                 // recursor arity metadata: comparison must fail
         ("rec-numindices", RecNumIndices),               // recursor arity metadata: comparison must fail
         ("ctor-numparams", CtorNumParams),               // constructor metadata: comparison must fail
@@ -603,6 +611,22 @@ internal static class Mutator
     private static bool IndNumNested(string[] lines, Random rng) => BumpInt(lines, rng, "\"numNested\":", "numNested");
     private static bool IndIsRec(string[] lines, Random rng) => FlipBool(lines, rng, "\"isRec\":", "isRec");
     private static bool IndIsReflexive(string[] lines, Random rng) => FlipBool(lines, rng, "\"isReflexive\":", "isReflexive");
+
+    private static readonly string[] Features = ["isImpredicative", "isK", "hasProjections", "hasEta", "hasLargeElim"];
+
+    /// <summary>
+    /// Since Lean 4.38 a type declares what it may do and the kernel checks the claim, so every flipped one is either
+    /// refused or a change of the type's rules that both kernels must then follow.
+    /// </summary>
+    private static bool IndFeature(string[] lines, Random rng) => FlipBool(lines, rng, "\"isImpredicative\":", Features[rng.Next(Features.Length)]);
+
+    private static bool BytesLiteral(string[] lines, Random rng)
+    {
+        int? i = Pick(LinesWith(lines, "\"byteArrayVal\":"), rng);
+        return i is int k && ReplaceFirst(lines, k, new Regex("\"byteArrayVal\":\"([0-9a-f]*)\""),
+            m => $"\"byteArrayVal\":\"{m.Groups[1].Value}{rng.Next(256):x2}\"");
+    }
+
     private static bool RecNumMinors(string[] lines, Random rng) => BumpInt(lines, rng, "\"numMinors\":", "numMinors");
     private static bool RecNumIndices(string[] lines, Random rng) => BumpInt(lines, rng, "\"numIndices\":", "numIndices");
     private static bool CtorNumParams(string[] lines, Random rng) => BumpInt(lines, rng, "\"numFields\":", "numParams");

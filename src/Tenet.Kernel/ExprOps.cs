@@ -53,6 +53,41 @@ public static class ExprOps
         (t_cachePool ??= new()).Push(cache);
     }
 
+    /// <summary>
+    /// Equality that also compares binder names and kinds, which <see cref="Expr.Equals(Expr)"/> ignores as they mean
+    /// nothing to the type checker.
+    /// </summary>
+    public static bool EqualWithBinders(Expr a, Expr b)
+    {
+        var seen = new HashSet<(Expr, Expr)>(PairByReference.Instance);
+        return a.Equals(b) && Go(a, b);
+
+        bool Go(Expr x, Expr y)
+        {
+            StackGuard.Check();
+            if (ReferenceEquals(x, y) || !seen.Add((x, y)))
+            {
+                return true;
+            }
+            return (x, y) switch
+            {
+                (AppExpr p, AppExpr q) => Go(p.Fn, q.Fn) && Go(p.Arg, q.Arg),
+                (BindingExpr p, BindingExpr q) => p.BinderName.Equals(q.BinderName) && p.Info == q.Info && Go(p.Domain, q.Domain) && Go(p.Body, q.Body),
+                (LetExpr p, LetExpr q) => p.Name.Equals(q.Name) && Go(p.Type, q.Type) && Go(p.Value, q.Value) && Go(p.Body, q.Body),
+                (ProjExpr p, ProjExpr q) => Go(p.Struct, q.Struct),
+                _ => true,   // leaves have no binders, and the terms are equal
+            };
+        }
+    }
+
+    private sealed class PairByReference : IEqualityComparer<(Expr, Expr)>
+    {
+        public static readonly PairByReference Instance = new();
+        public bool Equals((Expr, Expr) a, (Expr, Expr) b) => ReferenceEquals(a.Item1, b.Item1) && ReferenceEquals(a.Item2, b.Item2);
+        public int GetHashCode((Expr, Expr) p) =>
+            HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Item1), System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Item2));
+    }
+
     public static Expr Replace(Expr e, Func<Expr, int, Expr?> f)
     {
         Dictionary<(Expr, int), Expr> cache = RentCache();

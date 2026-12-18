@@ -161,16 +161,46 @@ pathological declaration takes down every other declaration being checked alongs
 
 **Turning them off:** `TENET_MAX_UNFOLDS` sets the unfolding bound; `--stack-mb` sets the stack.
 
+## What a string or byte array literal denotes (Lean 4.38)
+
+**Where:** `Primitives.CheckByteArrayType`, `CheckByteArrayOp`, `CheckStringStructure` and `CheckCharEncoding`, asked by
+`InferLit` and `ReduceNat`.
+
+**What Lean does:** since 4.38 (lean4#16917) the first field of a string literal is the byte array literal of its UTF-8
+encoding, the field of a byte array literal is `Array.mk [UInt8.ofNat b, ...]`, and `ByteArray.size` and
+`ByteArray.getAsNat!` are computed on literals. All of it goes by name and assumes the official prelude.
+
+**What Tenet does:** the same, once the file's own definitions are seen to agree. The byte array pieces must have their
+types; the two operations must satisfy equations that determine them on every list of bytes; `String.ofList` must
+produce the concatenation of `String.utf8EncodeChar` over its characters; and for each distinct character in a literal,
+`String.utf8EncodeChar` must evaluate to the bytes the literal is taken to hold. While any of this is checked, string
+literals do not reduce and the byte array operations are unfolded, so nothing can vouch for itself. An operation that
+fails is unfolded; a literal that fails is refused.
+
+**Why:** a `String` has a second field, a proof that the bytes are valid, and the kernel hands one out with each literal. In a
+file whose `String` asks for a proof of something false there, `"ab"` is that proof.
+`tests/fixtures/invalid/string-invariant.ndjson` proves `False` that way and Lean's kernel accepts it.
+
+**Turning it off:** `TENET_NO_PRIMITIVE_CHECK=1`, as for the arithmetic primitives.
+
+## Features of a type that was refused (Lean 4.38)
+
+When an inductive type is refused, it is installed as written so that the rest of the file can still be judged. Lean's
+kernel, run the same way, then believes the eta and projections it claims. Tenet asks again whether its shape allows
+them (one constructor, no indices, and for eta not recursive). Declarations that use the refused type can then differ in
+either direction; the type itself is refused by both.
+
 ## Complete level equality, available and off
 
 **Where:** `Level.CompleteEquality`, consulted by `Level.IsEquiv`.
 
-**What Lean does:** normalizes each side once and compares. `imax u v` is `0` when `v` is and `max u v`
+**What Lean does:** up to 4.37, normalizes each side once and compares. (Since 4.38 Lean decides this completely, and so
+does Tenet for files of 4.38 and later; the rest of this section is about earlier files.) `imax u v` is `0` when `v` is and `max u v`
 otherwise, so a pair whose meaning turns on that is not settled, and Lean answers no.
 
 **What Tenet does by default:** the same, because deciding what Lean decides is this project's first claim.
 
-**What it can do instead:** decide by case analysis on which parameters can be zero. Splitting each into `0` and
+**What it can do instead:** decide by case analysis on which parameters can be zero, with `Level.IsEquivComplete`. Splitting into `0` and
 `succ p` resolves every `imax`, and what is left is `max` and `succ` over parameters, which the ordinary
 comparison settles symbolically for all values. Every branch must agree before it answers yes, so it can only
 accept more, never less. `TENET_COMPLETE_LEVELS=1` turns it on.

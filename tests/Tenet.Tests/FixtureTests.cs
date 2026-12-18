@@ -254,14 +254,15 @@ public class ReaderRobustnessTests
         Assert.Contains("already defined", ex.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>Format 3.2 adds inductive flags the kernel must check (lean4#16595). Ignoring them would be a wrong answer.</summary>
+    /// <summary>A minor version can add something the kernel must check, as 3.2 did with inductive flags (lean4#16595). Ignoring it would be a wrong answer.</summary>
     [Theory]
     [InlineData("3.0.0", true)]
     [InlineData("3.1.0", true)]
     [InlineData("3.1", true)]
     [InlineData("3", true)]
-    [InlineData("3.2.0", false)]
-    [InlineData("3.2", false)]
+    [InlineData("3.2.0", true)]
+    [InlineData("3.2", true)]
+    [InlineData("3.3.0", false)]
     [InlineData("3.10.0", false)]
     [InlineData("3.x", false)]
     [InlineData("3.-1", false)]

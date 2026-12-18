@@ -87,8 +87,10 @@ internal sealed unsafe class Region : IDisposable
                 // A data_size word precedes the data. Version 3 was the closures-capable variant; Lean 4.37 made it
                 // the only layout and called it 4, because the expression hash stored in the file changed. Tenet
                 // computes its own hashes and never reads the stored ones.
-                3 or 4 => HeaderSize + 8,
-                _ => throw new OleanFormatException(path, $"unsupported .olean format version {FormatVersion} (Tenet reads 1 to 4)"),
+                // Version 5 (Lean 4.38) keeps the layout. Big numbers are byte arrays instead of GMP integers, literals can be
+                // byte arrays, and an inductive type carries its features.
+                3 or 4 or 5 => HeaderSize + 8,
+                _ => throw new OleanFormatException(path, $"unsupported .olean format version {FormatVersion} (Tenet reads 1 to 5)"),
             };
         }
         RootAddr = *(ulong*)(p + dataStart);
@@ -126,6 +128,7 @@ internal sealed unsafe class Region : IDisposable
 public sealed unsafe class OleanModule : IDisposable
 {
     private const int TagArray = 246;
+    private const int TagScalarArray = 248;
     private const int TagString = 249;
     private const int TagMpz = 250;
     private const int TagMaxCtor = 243;
@@ -144,6 +147,8 @@ public sealed unsafe class OleanModule : IDisposable
     public string Path { get; }
     public IReadOnlyList<string> PartPaths => _regions.Select(r => r.Path).ToList();
     public int FormatVersion => _regions[0].FormatVersion;
+    /// <summary>Inductive types in this module carry the features Lean has declared since 4.38.</summary>
+    public bool DeclaresFlags => FormatVersion >= 5;
     public string LeanVersion => _regions[0].LeanVersion;
     public string GitHash => _regions[0].GitHash;
     public bool IsModule { get; }
@@ -659,6 +664,73 @@ public sealed unsafe class OleanModule : IDisposable
         return Encoding.UTF8.GetString(chars, (int)(size - 1));
     }
 
+    private const long MaxNatBytes = 1L << 24; // far beyond any stored literal; bounds the allocations below
+
+    /// <summary>
+    /// The bytes of a <c>ByteArray</c> object: <c>lean_sarray_object { header; size_t size; size_t capacity; uint8 data[] }</c>,
+    /// whose header holds the element size in the low seven bits of byte 6 (the top bit is a runtime mark).
+    /// </summary>
+    private ReadOnlySpan<byte> DecodeBytes(ulong a, string what, long max)
+    {
+        if (Tag(a) != TagScalarArray)
+        {
+            throw new OleanFormatException(Path, $"expected {what} at 0x{a:x}, found tag {Tag(a)}");
+        }
+        byte* p = At(a, 24);
+        int elemSize = p[6] & 0x7F;
+        if (elemSize != 1)
+        {
+            throw new OleanFormatException(Path, $"expected {what} at 0x{a:x}, found an array of {elemSize}-byte elements");
+        }
+        ulong size = *(ulong*)(p + 8);
+        ulong capacity = *(ulong*)(p + 16);
+        if (size > capacity)
+        {
+            throw new OleanFormatException(Path, $"array at 0x{a:x} claims {size} bytes in a capacity of {capacity}");
+        }
+        if (size > (ulong)max)
+        {
+            throw new OleanFormatException(Path, $"{what} at 0x{a:x} claims {size} bytes");
+        }
+        return new ReadOnlySpan<byte>(At(a + 24, (long)size), (int)size);
+    }
+
+    /// <summary>
+    /// A big number in format 5: a byte array of little-endian 64-bit digits, the last not zero. Lean keeps every number
+    /// below 2^63 in the pointer itself, so a smaller one here, or a leading zero digit, is not something it writes; it is
+    /// refused, since equal numbers must have equal representations for Lean's own comparison of them to mean anything.
+    /// </summary>
+    private BigInteger DecodeNatBytes(ulong a)
+    {
+        ReadOnlySpan<byte> bytes = DecodeBytes(a, "a Nat", MaxNatBytes);
+        if (bytes.Length == 0 || bytes.Length % 8 != 0)
+        {
+            throw new OleanFormatException(Path, $"Nat at 0x{a:x} has {bytes.Length} bytes, which is not a whole number of digits");
+        }
+        ulong top = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes[^8..]);
+        if (top == 0)
+        {
+            throw new OleanFormatException(Path, $"Nat at 0x{a:x} has a leading zero digit");
+        }
+        if (bytes.Length == 8 && top < 1UL << 63)
+        {
+            throw new OleanFormatException(Path, $"Nat at 0x{a:x} is small enough that it should not be stored as a big number");
+        }
+        return new BigInteger(bytes, isUnsigned: true);
+    }
+
+    /// <summary>The declared features of an inductive type, which follow isRec and isUnsafe. Each is a Bool, so 0 or 1.</summary>
+    private InductiveFlags DecodeFlags(ulong val)
+    {
+        bool Flag(int i) => ScalarU8(val, i) switch
+        {
+            0 => false,
+            1 => true,
+            byte other => throw new OleanFormatException(Path, $"unexpected Bool {other} in an inductive type at 0x{val:x}"),
+        };
+        return new InductiveFlags(IsImpredicative: Flag(2), IsK: Flag(3), HasProjections: Flag(4), HasEta: Flag(5), HasLargeElim: Flag(6));
+    }
+
     private BigInteger DecodeNat(ulong v)
     {
         if (IsScalar(v))
@@ -666,11 +738,14 @@ public sealed unsafe class OleanModule : IDisposable
             return Unbox(v);
         }
         ulong a = Ptr(v);
+        if (FormatVersion >= 5)
+        {
+            return DecodeNatBytes(a);
+        }
         if (Tag(a) != TagMpz)
         {
             throw new OleanFormatException(Path, $"expected a Nat at 0x{a:x}, found tag {Tag(a)}");
         }
-        const long MaxNatBytes = 1L << 24; // far beyond any stored literal; bounds the allocation below
         if (Gmp)
         {
             // __mpz_struct { int alloc; int size; limb* d } then the 64-bit limbs follow the struct
@@ -834,6 +909,7 @@ public sealed unsafe class OleanModule : IDisposable
                     {
                         0 => Expr.NatLit(DecodeNat(Field(lit, 0))),
                         1 => Expr.StrLit(DecodeString(Field(lit, 0))),
+                        2 when FormatVersion >= 5 => Expr.ByteArrayLit(DecodeBytes(Ptr(Field(lit, 0)), "a ByteArray", int.MaxValue).ToArray()),
                         _ => throw new OleanFormatException(Path, $"unexpected Literal tag {Tag(lit)}"),
                     };
                     break;
@@ -917,11 +993,12 @@ public sealed unsafe class OleanModule : IDisposable
                 return new OpaqueInfo(name, lps, type, DecodeExpr(Field(val, 1)), ScalarU8(val, 0) != 0, DecodeNames(Field(val, 2)));
             case 4: // quotInfo: [cv] kind
                 return new QuotInfo(name, lps, type, (QuotKind)ScalarU8(val, 0));
-            case 5: // inductInfo: [cv, numParams, numIndices, all, ctors, numNested] isRec isUnsafe isReflexive
+            case 5: // inductInfo: [cv, numParams, numIndices, all, ctors, numNested] isRec isUnsafe isReflexive, or since
+                    // format 5 isRec isUnsafe isImpredicative isK hasProjections hasEta hasLargeElim
                 return new InductiveInfo(name, lps, type,
                     DecodeSmallNat(Field(val, 1), "numParams"), DecodeSmallNat(Field(val, 2), "numIndices"),
                     DecodeNames(Field(val, 3)), DecodeNames(Field(val, 4)), DecodeSmallNat(Field(val, 5), "numNested"),
-                    ScalarU8(val, 0) != 0, ScalarU8(val, 1) != 0, ScalarU8(val, 2) != 0);
+                    ScalarU8(val, 0) != 0, ScalarU8(val, 1) != 0, !DeclaresFlags && ScalarU8(val, 2) != 0, DeclaresFlags ? DecodeFlags(val) : null);
             case 6: // ctorInfo: [cv, induct, cidx, numParams, numFields] isUnsafe
                 return new ConstructorInfo(name, lps, type, DecodeName(Field(val, 1)),
                     DecodeSmallNat(Field(val, 2), "cidx"), DecodeSmallNat(Field(val, 3), "numParams"), DecodeSmallNat(Field(val, 4), "numFields"),

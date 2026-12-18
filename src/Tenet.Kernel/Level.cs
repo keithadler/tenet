@@ -238,7 +238,7 @@ public abstract class Level : IEquatable<Level>
     /// <summary>Structural equality up to normalization: the kernel's notion of level equality.</summary>
     public static bool IsEquiv(Level a, Level b) =>
         a.Equals(b) || a.Normalize().Equals(b.Normalize())
-        || (CompleteEquality && IsEquivByCases(a, b));
+        || (CompleteEquality && IsEquivComplete(a, b));
 
     /// <summary>
     /// Decide level equality by case analysis on which parameters can be zero, rather than by normalizing once.
@@ -249,7 +249,8 @@ public abstract class Level : IEquatable<Level>
     /// comparison decides symbolically for all values. So the procedure is complete where the single pass is not,
     /// and it can only accept more: every branch must agree before it answers yes.
     ///
-    /// Off by default. Lean's kernel decides this the incomplete way, and this project's first claim is that it
+    /// Off by default, and for files of Lean 4.38 and later beside the point: their kernel rules are complete, and
+    /// <see cref="IsEquivComplete"/> is always used. Before that Lean's kernel decides this the incomplete way, and this project's first claim is that it
     /// decides what Lean decides, so being cleverer is a divergence rather than an improvement unless asked for.
     /// con-leche and lean4lean both make the other choice, which is how the gap was found: on a mutated
     /// <c>Init.Core</c>, con-leche accepts <c>PULift.noConfusion</c> where Tenet and Lean both reject it, and the
@@ -258,53 +259,111 @@ public abstract class Level : IEquatable<Level>
     public static bool CompleteEquality { get; set; } =
         System.Environment.GetEnvironmentVariable("TENET_COMPLETE_LEVELS") is not null;
 
-    /// <summary>How many parameters the case analysis will split on before giving up; 2^n branches.</summary>
-    private const int MaxSplitParams = 8;
+    /// <summary>
+    /// Level equality as Lean has decided it since 4.38: true exactly when both sides have the same value under every
+    /// assignment of the parameters.
+    /// </summary>
+    public static bool IsEquivComplete(Level a, Level b) =>
+        a.Equals(b) || a.Normalize().Equals(b.Normalize()) || (IsGeqComplete(a, b) && IsGeqComplete(b, a));
 
-    private static bool IsEquivByCases(Level a, Level b)
+    /// <summary>
+    /// <paramref name="l1"/> is at least <paramref name="l2"/> under every assignment of the parameters, decided
+    /// completely, as Lean has since 4.38.
+    ///
+    /// The only thing that keeps a level from being a maximum of <c>p + k</c> and constants is <c>imax u v</c> where
+    /// <c>v</c> may or may not be zero. Splitting on a parameter that decides it, into <c>0</c> and <c>succ p</c>,
+    /// removes it, and no parameter is split twice, since <c>succ p</c> is never zero. What is left is compared term by
+    /// term. The number of branches is bounded; past the bound the answer is no, which can only reject.
+    /// </summary>
+    public static bool IsGeqComplete(Level l1, Level l2)
     {
-        var ps = new List<Name>();
-        CollectParams(a, ps);
-        CollectParams(b, ps);
-        return ps.Count != 0 && ps.Count <= MaxSplitParams && SplitOn(a, b, ps, 0);
+        int budget = MaxGeqBranches;
+        return GeqSplit(l1, l2, ref budget);
     }
 
-    private static void CollectParams(Level l, List<Name> acc)
+    private const int MaxGeqBranches = 1 << 14;
+
+    private static bool GeqSplit(Level l1, Level l2, ref int budget)
+    {
+        StackGuard.Check();
+        if (--budget < 0)
+        {
+            return false;
+        }
+        if ((DecidingParam(l1) ?? DecidingParam(l2)) is not Name p)
+        {
+            var have = new Dictionary<Name, int>();
+            var want = new Dictionary<Name, int>();
+            int haveConst = 0, wantConst = 0;
+            CollectMax(l1, 0, have, ref haveConst);
+            CollectMax(l2, 0, want, ref wantConst);
+            // every parameter is at least zero, so p + k also covers the constant k
+            return wantConst <= Math.Max(haveConst, have.Count == 0 ? 0 : have.Values.Max())
+                && want.All(w => have.TryGetValue(w.Key, out int k) && k >= w.Value);
+        }
+        Name[] one = [p];
+        Level[] zero = [Zero];
+        Level[] pos = [Succ(Param(p))];
+        return GeqSplit(l1.Instantiate(one, zero), l2.Instantiate(one, zero), ref budget)
+            && GeqSplit(l1.Instantiate(one, pos), l2.Instantiate(one, pos), ref budget);
+    }
+
+    /// <summary>A parameter whose being zero decides some <c>imax</c> of the level, or null when every <c>imax</c> is decided.</summary>
+    private static Name? DecidingParam(Level l)
+    {
+        StackGuard.Check();
+        return l switch
+        {
+            SuccLevel s => DecidingParam(s.Of),
+            MaxLevel m => DecidingParam(m.Lhs) ?? DecidingParam(m.Rhs),
+            IMaxLevel im => ZeroParam(im.Rhs) ?? DecidingParam(im.Rhs) ?? (IsZeroValue(im.Rhs) ? null : DecidingParam(im.Lhs)),
+            _ => null,
+        };
+    }
+
+    /// <summary>A parameter that can make the level zero, or null when it is always zero or never zero.</summary>
+    private static Name? ZeroParam(Level l)
+    {
+        StackGuard.Check();
+        return l switch
+        {
+            ParamLevel p => p.Name,
+            MaxLevel m when !m.IsNotZero() => ZeroParam(m.Lhs) ?? ZeroParam(m.Rhs),
+            IMaxLevel im => ZeroParam(im.Rhs),
+            _ => null,
+        };
+    }
+
+    /// <summary>Only for a level with no <see cref="ZeroParam"/>, which is always zero or never zero.</summary>
+    private static bool IsZeroValue(Level l) => !l.IsNotZero();
+
+    /// <summary>Read a level with every <c>imax</c> decided as a maximum of <c>p + k</c> and constants.</summary>
+    private static void CollectMax(Level l, int k, Dictionary<Name, int> ps, ref int constant)
     {
         StackGuard.Check();
         switch (l)
         {
-            case ParamLevel p when !acc.Contains(p.Name):
-                acc.Add(p.Name);
+            case ZeroLevel:
+                constant = Math.Max(constant, k);
+                break;
+            case ParamLevel p:
+                ps[p.Name] = Math.Max(k, ps.GetValueOrDefault(p.Name));
                 break;
             case SuccLevel s:
-                CollectParams(s.Of, acc);
+                CollectMax(s.Of, checked(k + 1), ps, ref constant);
                 break;
             case MaxLevel m:
-                CollectParams(m.Lhs, acc);
-                CollectParams(m.Rhs, acc);
+                CollectMax(m.Lhs, k, ps, ref constant);
+                CollectMax(m.Rhs, k, ps, ref constant);
+                break;
+            case IMaxLevel im when IsZeroValue(im.Rhs):
+                constant = Math.Max(constant, k);
                 break;
             case IMaxLevel im:
-                CollectParams(im.Lhs, acc);
-                CollectParams(im.Rhs, acc);
+                CollectMax(im.Lhs, k, ps, ref constant);
+                CollectMax(im.Rhs, k, ps, ref constant);
                 break;
         }
-    }
-
-    private static bool SplitOn(Level a, Level b, List<Name> ps, int i)
-    {
-        StackGuard.Check();
-        if (i == ps.Count)
-        {
-            // Every imax is resolved by now, so one normalization settles it.
-            return a.Equals(b) || a.Normalize().Equals(b.Normalize());
-        }
-        Name[] one = [ps[i]];
-        // p := 0, and p := succ p, which keeps p ranging over every value while fixing it nonzero.
-        Level[] zero = [Zero];
-        Level[] pos = [Succ(Param(ps[i]))];
-        return SplitOn(a.Instantiate(one, zero), b.Instantiate(one, zero), ps, i + 1)
-            && SplitOn(a.Instantiate(one, pos), b.Instantiate(one, pos), ps, i + 1);
     }
 
     /// <summary>True when <paramref name="l1"/> is at least <paramref name="l2"/> for every parameter assignment (sound, incomplete).</summary>

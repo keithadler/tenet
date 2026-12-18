@@ -327,6 +327,7 @@ public sealed class TraceWriter
             LetExpr l => $"\"letE\":{{\"name\":{NameId(l.Name)},\"type\":{ExprId(l.Type)},\"value\":{ExprId(l.Value)},\"body\":{ExprId(l.Body)},\"nondep\":{(l.NonDep ? "true" : "false")}}}",
             LitExpr { Value: NatLiteral n } => $"\"natVal\":\"{n.Value}\"",
             LitExpr { Value: StrLiteral s } => $"\"strVal\":{Json(s.Value)}",
+            LitExpr { Value: ByteArrayLiteral b } => $"\"byteArrayVal\":\"{b.ToHex()}\"",
             ProjExpr p => $"\"proj\":{{\"typeName\":{NameId(p.StructName)},\"idx\":{p.Idx},\"struct\":{ExprId(p.Struct)}}}",
             _ => throw new InvalidOperationException("unknown expression kind " + e.Kind),
         };

@@ -29,10 +29,12 @@ public static class NdjsonReader
     public static readonly string[] SupportedFormatMajors = ["3"];
 
     /// <summary>
-    /// The newest minor version of format 3 that is understood. 3.2 adds flags to inductive types that the kernel must
-    /// check (lean4#16595); reading it without them would give verdicts under the wrong rules, so it is declined.
+    /// The newest minor version of format 3 that is understood. 3.2 (Lean 4.38) adds the features of inductive types that
+    /// the kernel must check (lean4#16595) and byte array literals.
     /// </summary>
-    public const int MaxFormatMinor = 1;
+    public const int MaxFormatMinor = 2;
+
+    private const int FlagsFormatMinor = 2;
 
     public static ExportFile ReadFile(string path)
     {
@@ -500,6 +502,11 @@ public static class NdjsonReader
                 r.Read();
                 expr = Expr.StrLit(r.GetString() ?? throw new ExportFormatException(lineNo, "strVal must be a string"));
             }
+            else if (r.ValueTextEquals("byteArrayVal"u8))
+            {
+                r.Read();
+                expr = ByteArray(file, r.TokenType == JsonTokenType.String ? r.GetString() : null, lineNo);
+            }
             else
             {
                 // meta, mdata, or a declaration: let the DOM parser handle it
@@ -626,11 +633,21 @@ public static class NdjsonReader
             throw new ExportFormatException(lineNo, $"unsupported export format version {format} (supported: {string.Join(", ", SupportedFormatMajors.Select(m => m + ".x"))})");
         }
         string[] parts = format.Split('.');
-        if (parts.Length > 1 && !(int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int minor) && minor <= MaxFormatMinor))
+        int minor = 0;
+        if (parts.Length > 1 && !(int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out minor) && minor <= MaxFormatMinor))
         {
             throw new ExportFormatException(lineNo, $"export format {format} is not supported yet (the newest supported is {major}.{MaxFormatMinor})", unsupportedFormat: true);
         }
-        file.Meta = new ExportMeta(exporterName, exporterVersion, leanVersion, leanHash, format);
+        bool flags = minor >= FlagsFormatMinor;
+        if (Tenet.Kernel.LeanVersion.FlagsMismatch(leanVersion, flags) is string mismatch)
+        {
+            throw new ExportFormatException(lineNo, mismatch, unsupportedFormat: true);
+        }
+        if (file.Meta is ExportMeta earlier && (earlier.DeclaresFlags != flags || earlier.LeanVersion != leanVersion))
+        {
+            throw new ExportFormatException(lineNo, "a second meta line names another Lean or format version");
+        }
+        file.Meta = new ExportMeta(exporterName, exporterVersion, leanVersion, leanHash, format) { DeclaresFlags = flags };
     }
 
     // ---- tables ----
@@ -792,12 +809,32 @@ public static class NdjsonReader
         {
             return Expr.StrLit(sv.GetString() ?? throw new ExportFormatException(lineNo, "strVal must be a string"));
         }
+        if (root.TryGetProperty("byteArrayVal", out JsonElement bytes))
+        {
+            return ByteArray(file, bytes.ValueKind == JsonValueKind.String ? bytes.GetString() : null, lineNo);
+        }
         if (root.TryGetProperty("mdata", out JsonElement md))
         {
             // Metadata has no effect on type checking; drop it.
             return ExprAt(file, md.GetProperty("expr"), lineNo);
         }
         throw new ExportFormatException(lineNo, "unknown expression constructor");
+    }
+
+    private static Expr ByteArray(ExportFile file, string? hex, long lineNo)
+    {
+        if (file.Meta?.DeclaresFlags != true)
+        {
+            throw new ExportFormatException(lineNo, "byteArrayVal needs export format 3.2 or later");
+        }
+        try
+        {
+            return Expr.ByteArrayLit(Convert.FromHexString(hex ?? throw new ExportFormatException(lineNo, "byteArrayVal must be a string")));
+        }
+        catch (FormatException)
+        {
+            throw new ExportFormatException(lineNo, "byteArrayVal must be a string of hexadecimal digits, two for each byte");
+        }
     }
 
     // ---- declarations ----
@@ -839,6 +876,19 @@ public static class NdjsonReader
         string other => throw new ExportFormatException(lineNo, $"unknown quot kind '{other}'"),
         null => throw new ExportFormatException(lineNo, "missing quot kind"),
     };
+
+    /// <summary>The features of an inductive type. All of them are required: an absent one would be a claim nobody made.</summary>
+    private static InductiveFlags? ParseFlags(ExportFile file, JsonElement t, long lineNo)
+    {
+        if (file.Meta?.DeclaresFlags != true)
+        {
+            return null;
+        }
+        bool Flag(string prop) => t.TryGetProperty(prop, out JsonElement e) && e.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? t.GetProperty(prop).GetBoolean()
+            : throw new ExportFormatException(lineNo, $"an inductive type must have a boolean '{prop}' since export format 3.2");
+        return new InductiveFlags(Flag("isImpredicative"), Flag("isK"), Flag("hasProjections"), Flag("hasEta"), Flag("hasLargeElim"));
+    }
 
     private static bool Bool(JsonElement o, string prop) => o.TryGetProperty(prop, out JsonElement e) && e.GetBoolean();
 
@@ -895,7 +945,7 @@ public static class NdjsonReader
                 types.Add(new ExportInductiveVal(NameAt(file, t.GetProperty("name"), lineNo), NamesAt(file, t.GetProperty("levelParams"), lineNo),
                     ExprAt(file, t.GetProperty("type"), lineNo), t.GetProperty("numParams").GetInt32(), t.GetProperty("numIndices").GetInt32(),
                     NamesAt(file, t.GetProperty("all"), lineNo), NamesAt(file, t.GetProperty("ctors"), lineNo),
-                    t.TryGetProperty("numNested", out JsonElement nn) ? nn.GetInt32() : 0, Bool(t, "isRec"), Bool(t, "isUnsafe"), Bool(t, "isReflexive")));
+                    t.TryGetProperty("numNested", out JsonElement nn) ? nn.GetInt32() : 0, Bool(t, "isRec"), Bool(t, "isUnsafe"), Bool(t, "isReflexive"), ParseFlags(file, t, lineNo)));
             }
             var ctors = new List<ExportConstructorVal>();
             foreach (JsonElement c in Either(ind, "ctors", "constructorVals", lineNo).EnumerateArray())

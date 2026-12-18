@@ -45,7 +45,7 @@ public readonly record struct FVarId(ulong Value)
     public override string ToString() => "_fvar." + Value;
 }
 
-/// <summary>A literal: a natural number or a string.</summary>
+/// <summary>A literal: a natural number, a string, or (since Lean 4.38) a byte array.</summary>
 public abstract class Literal : IEquatable<Literal>
 {
     public abstract Expr Type { get; }
@@ -72,6 +72,24 @@ public sealed class StrLiteral : Literal
     public override bool Equals(Literal? other) => other is StrLiteral s && s.Value == Value;
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);
     public override string ToString() => "\"" + Value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+}
+
+public sealed class ByteArrayLiteral : Literal
+{
+    private readonly byte[] _value;
+    /// <summary>Takes ownership of <paramref name="value"/>: the caller must not change it afterwards.</summary>
+    public ByteArrayLiteral(byte[] value) => _value = value;
+    public ReadOnlySpan<byte> Value => _value;
+    public override Expr Type => Expr.ByteArrayType;
+    public override bool Equals(Literal? other) => other is ByteArrayLiteral b && b.Value.SequenceEqual(Value);
+    public override int GetHashCode()
+    {
+        var h = new HashCode();
+        h.AddBytes(_value);
+        return h.ToHashCode();
+    }
+    public string ToHex() => Convert.ToHexString(_value).ToLowerInvariant();
+    public override string ToString() => "bytes\"" + ToHex() + "\"";
 }
 
 /// <summary>
@@ -114,6 +132,7 @@ public abstract class Expr : IEquatable<Expr>
     public static readonly Expr Type0 = Sort(Level.One);
     public static readonly Expr NatType = Const(Name.Of("Nat"), []);
     public static readonly Expr StringType = Const(Name.Of("String"), []);
+    public static readonly Expr ByteArrayType = Const(Name.Of("ByteArray"), []);
 
     // ---- constructors ----
 
@@ -146,6 +165,7 @@ public abstract class Expr : IEquatable<Expr>
     public static Expr Lit(Literal lit) => new LitExpr(lit);
     public static Expr NatLit(BigInteger n) => new LitExpr(new NatLiteral(n));
     public static Expr StrLit(string s) => new LitExpr(new StrLiteral(s));
+    public static Expr ByteArrayLit(byte[] bytes) => new LitExpr(new ByteArrayLiteral(bytes));
     public static Expr Proj(Name structName, int idx, Expr e)
     {
         if (idx < 0)
@@ -248,6 +268,7 @@ public abstract class Expr : IEquatable<Expr>
     public bool IsBVarOf(int idx) => this is BVarExpr b && b.Idx == idx;
     public bool IsNatLit => this is LitExpr { Value: NatLiteral };
     public bool IsStrLit => this is LitExpr { Value: StrLiteral };
+    public bool IsByteArrayLit => this is LitExpr { Value: ByteArrayLiteral };
 
     // ---- equality ----
 

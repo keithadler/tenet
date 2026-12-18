@@ -55,6 +55,11 @@ public class TraceTests
         Assert.Equal(result.Checked, traces.Count);
         foreach ((Name name, KernelTrace trace) in traces)
         {
+            // The quotient constants are one block, built rather than derived; what there is to record is recorded with Quot.
+            if (name.ToString() is "Quot.mk" or "Quot.lift" or "Quot.ind")
+            {
+                continue;
+            }
             Assert.True(trace.Count > 0, $"{name}: empty trace");
             var declared = new HashSet<FVarId>();
             for (int i = 0; i < trace.Count; i++)
