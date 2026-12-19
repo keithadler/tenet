@@ -38,14 +38,14 @@ OK: 766950 checked in 10758 modules, 0 failed, 10758 modules mapped, 398.0s, 12 
 
 ## Status
 
-Version 0.11.6 (17 December 2026; [changelog](CHANGELOG.md)). Every rule of the reference kernel has a counterpart here. Tenet checks all
+Version 0.12.0 (18 December 2026; [changelog](CHANGELOG.md)). Every rule of the reference kernel has a counterpart here. Tenet checks all
 of Mathlib and its dependencies, 765,497 declarations in 10,726 modules, directly from the
 compiled `.olean` files in about six minutes on a laptop, with zero failures, deriving
 the recursors itself and comparing them field for field against Lean's own.
 
 Read alone that is a claim about agreement, not about soundness. A kernel whose check
 returns `true` reports zero failures on all of Mathlib too, in less time, so the number
-only means something next to what gets rejected. Tenet rejects all 14 exports in
+only means something next to what gets rejected. Tenet rejects all 16 exports in
 [`tests/fixtures/invalid`](tests/fixtures/invalid), a committed corpus of well-formed
 files written to be wrong in a particular way: `Type : Type`, a non-positive inductive, a
 `Prop` eliminating into `Sort u`, a theorem proved by itself, a swapped proof, a squatted

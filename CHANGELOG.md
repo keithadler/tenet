@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-18
+
 ### Added
 - **Lean 4.38.** Its kernel decides differently and it writes both file formats differently, so Tenet has a third set of
   rules, used for files that Lean 4.38 and later wrote; files of earlier versions are checked exactly as before.
