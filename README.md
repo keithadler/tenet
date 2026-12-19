@@ -527,7 +527,8 @@ A checker that accepted everything would produce the same clean output, so:
   tested at sample values, and the test used the shortcut it was testing: a `Nat.div` that always
   answers 17 passed, and `Nat.div 17 5` computed to 3. Mr-Nobody-Anonymous found it by reading the
   source ([#7](https://github.com/keithadler/tenet/pull/7)). The samples are now evaluated by
-  unfolding, with every shortcut off.
+  unfolding, with every shortcut off. That in turn made 0.11.6 distrust four real definitions in Lean 4.22 to 4.26,
+  whose termination proofs use an axiom, until the test learned to step past such a proof.
   Every name the kernel hardcodes is now read out of its own source by a test and has to be
   accounted for, so a new assumption cannot be added without an attack being written for it.
 

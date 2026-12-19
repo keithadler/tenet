@@ -42,6 +42,18 @@ public sealed class TypeChecker
     /// </summary>
     internal bool ValidatingLiterals { get; init; }
 
+    /// <summary>
+    /// Step a well-founded recursion without evaluating its termination proof. Set only while a primitive is evaluated at
+    /// sample values; see <see cref="ReplaceAccProof"/>.
+    /// </summary>
+    internal bool ReplaceAccProofs { get; init; }
+
+    /// <summary>Recursion steps <see cref="ReplaceAccProofs"/> allows one checker. The samples need fewer than a hundred.</summary>
+    private const int MaxAccSteps = 10_000;
+
+    private int _accSteps;
+    private bool? _accOk;
+
     public Environment Env { get; }
     public LocalContext Lctx { get; }
     private readonly DefinitionSafety _safety;
@@ -666,10 +678,95 @@ public sealed class TypeChecker
                 return q;
             }
         }
+        if (ReplaceAccProofs)
+        {
+            e = ReplaceAccProof(e, fn);
+        }
         Expr? red = Inductive.TryReduceRec(Env, e, fn,
             t => cheapRec ? WhnfCore(t, cheapRec, cheapProj) : Whnf(t),
             Infer, IsDefEq, IsProp);
         return red;
+    }
+
+    /// <summary>
+    /// In <c>Acc.rec m x p</c> with data as its result, replace the proof <c>p : Acc r x</c> by
+    /// <c>Acc.intro x (fun y h => p.inv h)</c>, which the recursor's rule accepts. Both are proofs of one proposition, so
+    /// they are equal by proof irrelevance and the step is an equation of the theory. Neither Lean nor Tenet takes it
+    /// while checking a declaration, since it can go on forever. It is needed here because a definition by well-founded
+    /// recursion is otherwise stuck when its termination proof uses an axiom: in Lean 4.22, 4.24 and 4.26 the proofs
+    /// under <c>Nat.gcd</c> and <c>Nat.bitwise</c> use <c>propext</c>.
+    /// </summary>
+    private Expr ReplaceAccProof(Expr e, ConstExpr fn)
+    {
+        if (!fn.Name.Equals(Name.Of("Acc", "rec")) || fn.Levels.Length != 2 || !fn.Levels[0].IsNotZero())
+        {
+            return e;
+        }
+        e.GetAppArgs(out Expr[] args);   // α r motive minor x p, then whatever the result is applied to
+        if (args.Length < 6 || (args[5].GetAppFn() is ConstExpr c && c.Name.Equals(Name.Of("Acc", "intro"))))
+        {
+            return e;
+        }
+        _accOk ??= CheckAccIntro(Env);
+        if (_accOk == false)
+        {
+            return e;
+        }
+        if (++_accSteps > MaxAccSteps)
+        {
+            throw new KernelException($"more than {MaxAccSteps} recursion steps while evaluating a primitive at a sample value");
+        }
+        args[5] = AccIntro(fn.Levels[1], args[0], args[1], args[4], args[5]);
+        return Expr.MkApp(fn, args);
+    }
+
+    /// <summary>
+    /// <c>Acc.intro x (Acc.rec (motive := fun x _ => ∀ y, r y x → Acc r y) (fun x h _ => h) x p)</c>. The arguments must
+    /// have no loose bound variables.
+    /// </summary>
+    private static Expr AccIntro(Level u, Expr alpha, Expr r, Expr x, Expr p)
+    {
+        Name n = Name.Of("x");
+        Expr acc = Expr.MkApp(Expr.Const(Name.Of("Acc"), [u]), alpha, r);
+        // ∀ y, r y (#i) → Acc r y, with i counted outside the binder
+        Expr Below(int i) => Expr.Pi(n, alpha, Expr.Pi(n, Expr.MkApp(r, Expr.BVar(0), Expr.BVar(i + 1)), Expr.App(acc, Expr.BVar(1))));
+        Expr motive = Expr.Lam(n, alpha, Expr.Lam(n, Expr.App(acc, Expr.BVar(0)), Below(1)));
+        Expr ih = Expr.Pi(n, alpha, Expr.Pi(n, Expr.MkApp(r, Expr.BVar(0), Expr.BVar(2)), Below(1)));
+        Expr minor = Expr.Lam(n, alpha, Expr.Lam(n, Below(0), Expr.Lam(n, ih, Expr.BVar(1))));
+        Expr inv = Expr.MkApp(Expr.Const(Name.Of("Acc", "rec"), [Level.Zero, u]), alpha, r, motive, minor, x, p);
+        return Expr.MkApp(Expr.Const(Name.Of("Acc", "intro"), [u]), alpha, r, x, inv);
+    }
+
+    /// <summary>
+    /// Whether <see cref="AccIntro"/> proves what it replaces, for the file's own <c>Acc</c> and any α, r, x and p: the
+    /// term is type checked over variables, so nothing is taken from the names.
+    /// </summary>
+    private static bool CheckAccIntro(Environment env)
+    {
+        if (env.Find(Name.Of("Acc", "rec")) is not RecursorInfo { NumParams: 2, NumMotives: 1, NumMinors: 1, NumIndices: 1 })
+        {
+            return false;
+        }
+        try
+        {
+            var tc = new TypeChecker(env) { SkipPrimitives = true };
+            Level u = Level.Param(Name.Of("u"));
+            Expr alpha = tc.Lctx.MkLocalDecl(Name.Of("α"), Expr.Sort(u));
+            Expr r = tc.Lctx.MkLocalDecl(Name.Of("r"), Expr.Arrow(alpha, Expr.Arrow(alpha, Expr.Prop)));
+            Expr x = tc.Lctx.MkLocalDecl(Name.Of("x"), alpha);
+            Expr prop = Expr.MkApp(Expr.Const(Name.Of("Acc"), [u]), alpha, r, x);
+            tc.Check(prop);
+            if (!tc.IsProp(prop))
+            {
+                return false;
+            }
+            Expr p = tc.Lctx.MkLocalDecl(Name.Of("a"), prop);
+            return tc.IsDefEq(tc.Check(AccIntro(u, alpha, r, x, p)), prop);
+        }
+        catch (KernelException)
+        {
+            return false;
+        }
     }
 
     private Expr WhnfFVar(FVarExpr e, bool cheapRec, bool cheapProj)

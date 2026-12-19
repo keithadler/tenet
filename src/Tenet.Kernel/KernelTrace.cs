@@ -173,13 +173,13 @@ public sealed class KernelTrace
         return r;
     }
 
-    /// <summary>Attach a trace to the current thread for the lifetime of the scope.</summary>
+    /// <summary>Attach a trace to the current thread for the lifetime of the scope, or with null attach none.</summary>
     public readonly struct Scope : IDisposable
     {
         private readonly KernelTrace? _saved;
         private readonly bool _entered;
 
-        public Scope(KernelTrace trace)
+        public Scope(KernelTrace? trace)
         {
             _saved = t_current;
             _entered = true;

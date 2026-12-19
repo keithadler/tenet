@@ -198,7 +198,7 @@ toolchain and checks its whole `Init` library in place.
 | 4.34.0-rc2 | 2 | 64,814 | 0 failures |
 | 4.33.1 | 2 | 64,656 | 0 failures |
 | 4.28.0 | 2 | 56,236 | 0 failures |
-| 4.24.0 | 2 | | 0 failures |
+| 4.24.0 | 2 | 48,588 | 0 failures |
 | 4.16.0 | 2, no module system | 21,965 | 0 failures |
 | 4.12.0 | **1** | 17,559 | 0 failures |
 
