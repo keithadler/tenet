@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- The Linux release is compiled ahead of time. This makes an ordinary build reject what that cannot compile. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>Reader for Lean 4 .olean files: memory-maps a compiled module and decodes its constants into Tenet kernel objects on demand.</Description>
     <IsPackable>true</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

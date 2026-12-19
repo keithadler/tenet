@@ -30,15 +30,19 @@ jobs:
       - name: Build standalone binaries
         # A native binary needs no .NET installed and starts in about 7 ms instead of 27.
         # That is the difference between "install an SDK first" and "download and run".
+        # Linux has no fallback: it used to have one, and several releases shipped a 32 MB bundle instead of the native
+        # binary without anyone being told. Nothing has been published yet at this point, so failing here is safe.
+        # Native compilation cannot cross operating systems, so the other two are self-contained from the start.
         run: |
           for rid in linux-x64 osx-arm64 win-x64; do
             # -f is required now that the project multi-targets; the standalone binary is the newer runtime.
-            dotnet publish src/Tenet.Cli -c Release -f net10.0 -r "$rid" -p:PublishAot=true \
-              -o "artifacts/$rid" 2>/dev/null || {
-                echo "AOT unavailable for $rid on this runner; falling back to self-contained"
-                dotnet publish src/Tenet.Cli -c Release -f net10.0 -r "$rid" --self-contained true \
-                  -p:PublishSingleFile=true -o "artifacts/$rid"
-              }
+            if [ "$rid" = linux-x64 ]; then
+              dotnet publish src/Tenet.Cli -c Release -f net10.0 -r "$rid" -p:PublishAot=true -o "artifacts/$rid"
+              "artifacts/$rid/tenet" check tests/fixtures/Nat.add_succ.ndjson --quiet
+            else
+              dotnet publish src/Tenet.Cli -c Release -f net10.0 -r "$rid" --self-contained true \
+                -p:PublishSingleFile=true -o "artifacts/$rid"
+            fi
             ( cd "artifacts/$rid" && tar czf "../tenet-${GITHUB_REF_NAME}-$rid.tar.gz" tenet* 2>/dev/null || true )
           done
           ls -la artifacts/*.tar.gz || true

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- The Linux release is compiled ahead of time. This makes an ordinary build reject what that cannot compile. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <OutputType>Exe</OutputType>
     <AssemblyName>tenet</AssemblyName>
     <RootNamespace>Tenet.Cli</RootNamespace>

@@ -61,6 +61,29 @@ jobs:
           " | tr -d '\r')
           exit $fail
 
+  native:
+    # The Linux release binary is compiled ahead of time, and code that runs fine on .NET can fail to compile that way.
+    name: The native Linux binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish src/Tenet.Cli -c Release -f net10.0 -r linux-x64 -p:PublishAot=true -o native-bin
+      - name: It is native, accepts a valid export and refuses an invalid one
+        run: |
+          tar czf native.tar.gz -C native-bin tenet
+          ls -l native-bin native.tar.gz
+          # A self-contained bundle is about 80 MB, and 30 MB compressed.
+          [ "$(stat -c %s native.tar.gz)" -lt 15000000 ] || { echo "::error::too large to be the native binary"; exit 1; }
+          # With no environment, as for someone who has no .NET installed.
+          env -i native-bin/tenet check tests/fixtures/Nat.add_succ.ndjson --quiet --trace native-trace.ndjson
+          dotnet run -c Release -f net10.0 --project src/Tenet.Cli -- check tests/fixtures/Nat.add_succ.ndjson --quiet --trace trace.ndjson
+          cmp native-trace.ndjson trace.ndjson
+          c=0; env -i native-bin/tenet check tests/fixtures/invalid/self-proof.ndjson --quiet || c=$?
+          [ "$c" = 1 ] || { echo "::error::expected exit 1 for a theorem that proves itself, got $c"; exit 1; }
+
   arena:
     name: The arena's own tests, scored the arena's way
     runs-on: ubuntu-latest

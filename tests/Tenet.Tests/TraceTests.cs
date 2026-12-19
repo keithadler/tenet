@@ -254,4 +254,25 @@ public class TraceTests
         Assert.Equal(bodies.Count, bodies.Distinct(StringComparer.Ordinal).Count());
         Assert.True(exprLines > 0);
     }
+
+    /// <summary>The writer escapes strings itself, so that it compiles natively, and has to write what the serializer would.</summary>
+    [Fact]
+    public void StringsAreEscapedAsTheJsonSerializerWould()
+    {
+        var every = new System.Text.StringBuilder();
+        for (int c = 0; c <= char.MaxValue; c++)
+        {
+            every.Append((char)c).Append(' ');   // the space keeps surrogates unpaired, which is the awkward case
+        }
+        foreach (string text in new[] { "", "a\"b\\c\n<&>'+`", "∀ α, «x y» 😀", every.ToString() })
+        {
+            var trace = new KernelTrace();
+            trace.Step(Rule.Beta, Expr.StrLit(text), null);
+            var sw = new StringWriter();
+            new TraceWriter(sw).WriteDecl(Name.Of(text), trace);
+            string json = System.Text.Json.JsonSerializer.Serialize(text);
+            Assert.Contains($"\"str\":{json}}}", sw.ToString(), StringComparison.Ordinal);
+            Assert.Contains($"\"strVal\":{json}}}", sw.ToString(), StringComparison.Ordinal);
+        }
+    }
 }

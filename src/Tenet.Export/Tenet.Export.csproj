@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- The Linux release is compiled ahead of time. This makes an ordinary build reject what that cannot compile. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>Reader for the Lean 4 export format and a driver that replays an export through the Tenet kernel.</Description>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
