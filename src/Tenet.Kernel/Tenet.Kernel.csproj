@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- The Linux release is compiled ahead of time. This makes an ordinary build reject what that cannot compile. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>An independent implementation of the Lean 4 kernel: expressions, universes, environments, type checking, definitional equality, inductive types, and quotients.</Description>
     <IsPackable>true</IsPackable>
   </PropertyGroup>

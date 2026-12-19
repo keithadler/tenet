@@ -349,7 +349,8 @@ public sealed class TraceWriter
         return $"\"{tag}\":{{\"name\":{NameId(b.BinderName)},\"type\":{ExprId(b.Domain)},\"body\":{ExprId(b.Body)},\"binderInfo\":\"{info}\"}}";
     }
 
-    private static string Json(string s) => System.Text.Json.JsonSerializer.Serialize(s);
+    /// <summary>What <c>JsonSerializer.Serialize(s)</c> writes, without the reflection that a native build cannot compile.</summary>
+    private static string Json(string s) => "\"" + System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(s) + "\"";
 
     public void Flush() => _out.Flush();
 }

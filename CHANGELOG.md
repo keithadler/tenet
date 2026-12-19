@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- The Linux download is the native binary again. Since 0.11.6 the trace writer used a JSON call that cannot be compiled
+  ahead of time, and the release fell back to a bundle of 32 MB without saying so. An ordinary build now rejects such code,
+  CI builds and runs the native binary on every change, and a release without it fails.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added
