@@ -214,6 +214,14 @@ Tenet on mutated `Init.Prelude` (60 variants) and `Init.Core` (20 variants) expo
 11,565 agreed rejections on 4.36.0 and 11,711 on 4.37.0-rc1, 0 soundness and 0 strictness disagreements, 3 variants
 of 160 inconclusive. The pin stays on 4.36.0, the stable release; a 4.37 oracle is built by changing `lean-toolchain`.
 
+Lean 4.38.0-rc1 decides differently again (docs/divergences.md, `tests/fixtures/flags438`), and an oracle for it also needs
+`Main.lean` to pass and compare the five features of an inductive type where it now reads `isReflexive`. Built that way on
+2026-12-18 and run on exports from 4.38.0-rc1 itself: `flags438.ndjson` (150 variants) and `Init.Prelude` (60 variants)
+gave 17,288 agreed rejections, 0 soundness and 0 strictness disagreements; 53 of the 210 variants were inconclusive:
+the oracle crashed on 52, and on one Tenet, having refused the damaged `Nat` shortcuts, was still unfolding arithmetic on
+numbers near 55,296 when the harness stopped waiting (with the shortcuts forced on it gives the oracle's verdicts). Flipping each feature of each type in `flags438.ndjson` alone, 280 files, gave the same
+verdict on the type in every one, 244 of them refusals.
+
 With `LEANCHECK_TIMES=1` in the environment, leancheck also prints `TIME name microseconds`
 to stderr for every declaration, the wall-clock time Lean's kernel spent in `addDeclCore`.
 This is the ground truth for Tenet's performance work: the same export checked by both,

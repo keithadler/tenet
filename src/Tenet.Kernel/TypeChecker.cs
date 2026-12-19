@@ -35,6 +35,13 @@ public sealed class TypeChecker
     /// </summary>
     public bool SkipPrimitives { get; init; }
 
+    /// <summary>
+    /// Leave string literals stuck and take no byte array shortcut. Set while the meaning of those literals is itself
+    /// being checked under the 4.38 rules: a definition could otherwise be justified by the very literal it is meant to
+    /// explain. Arithmetic is not affected, since it is checked on its own.
+    /// </summary>
+    internal bool ValidatingLiterals { get; init; }
+
     public Environment Env { get; }
     public LocalContext Lctx { get; }
     private readonly DefinitionSafety _safety;
@@ -170,6 +177,8 @@ public sealed class TypeChecker
     private static readonly Name NatXor = Name.Of("Nat", "xor");
     private static readonly Name NatShiftLeft = Name.Of("Nat", "shiftLeft");
     private static readonly Name NatShiftRight = Name.Of("Nat", "shiftRight");
+    private static readonly Name ByteArraySize = Name.Of("ByteArray", "size");
+    private static readonly Name ByteArrayGetAsNat = Name.Of("ByteArray", "getAsNat!");
     private static readonly Name BoolTrue = Name.Of("Bool", "true");
     private static readonly Name BoolFalse = Name.Of("Bool", "false");
     private static readonly Name EagerReduce = Name.Of("eagerReduce");
@@ -438,7 +447,11 @@ public sealed class TypeChecker
         {
             throw InvalidProj(e);
         }
-        if (ival.Ctors.Length != 1 || args.Length != ival.NumParams + ival.NumIndices)
+        // Since 4.38 a type says whether it has projections, which its declaration was checked for. One whose fields are
+        // not all proofs is then never an (impredicative) proposition, so the restrictions below have nothing to catch.
+        bool declared = Env.Flags438;
+        if (declared ? !ival.HasProjections || args.Length != ival.NumParams
+                     : ival.Ctors.Length != 1 || args.Length != ival.NumParams + ival.NumIndices)
         {
             throw InvalidProj(e);
         }
@@ -453,7 +466,7 @@ public sealed class TypeChecker
             }
             r = ExprOps.Instantiate1(pi.Body, args[i]);
         }
-        bool isPropType = IsProp(type);
+        bool isPropType = !declared && IsProp(type);
         for (int i = 0; i < e.Idx; i++)
         {
             r = Whnf(r);
@@ -513,6 +526,24 @@ public sealed class TypeChecker
                 throw new KernelException(
                     "a numeric literal needs Nat to be the inductive type it denotes, with constructors "
                   + "Nat.zero and Nat.succ; this environment declares something else under that name");
+            }
+        }
+        else if (e.Value is ByteArrayLiteral)
+        {
+            if (!SkipPrimitives && !ValidatingLiterals && !Env.PrimitiveOk(Primitive.ByteArrayLiteralType))
+            {
+                throw new KernelException(
+                    "a byte array literal needs ByteArray to be the type it denotes, a structure over an array of UInt8; "
+                  + "this environment declares something else under that name");
+            }
+        }
+        else if (Env.Flags438)
+        {
+            if (!SkipPrimitives && !ValidatingLiterals && !Env.StringLitOk(((StrLiteral)e.Value).Value))
+            {
+                throw new KernelException(
+                    "a string literal needs String to be the type it denotes, the byte arrays String.ofList makes from a "
+                  + "list of characters by encoding them in UTF-8; this environment declares something else under that name");
             }
         }
         else if (!SkipPrimitives && !Env.PrimitiveOk(Primitive.StringLiteralType))
@@ -655,6 +686,20 @@ public sealed class TypeChecker
 
     private Expr? ReduceProjCore(Expr c, Name sname, int idx)
     {
+        if (Env.Flags438 && c is LitExpr { Value: StrLiteral or ByteArrayLiteral } lit)
+        {
+            if (ValidatingLiterals && lit.Value is StrLiteral)
+            {
+                return null;
+            }
+            Expr? field = Inductive.ProjectLiteral(lit, sname, idx);
+            if (field is not null)
+            {
+                Rules.Hit(Rule.LitProj);
+                _trace?.Step(Rule.LitProj, Expr.Proj(sname, idx, c), field);
+            }
+            return field;
+        }
         if (c.IsStrLit)
         {
             Rules.Hit(Rule.StringLitToCtor);
@@ -975,6 +1020,25 @@ public sealed class TypeChecker
     /// </summary>
     private bool Shortcut(Primitive p) => !SkipPrimitives && Env.PrimitiveOk(p);
 
+    private bool LitShortcut(Primitive p) => !ValidatingLiterals && Shortcut(p);
+
+    /// <summary><c>ByteArray.getAsNat! b i</c> on literals: the byte at <c>i</c>, or 0 past the end (lean4#16917).</summary>
+    private Expr? ReduceByteArrayGet(AppExpr e)
+    {
+        if (Whnf(((AppExpr)e.Fn).Arg) is not LitExpr { Value: ByteArrayLiteral bytes })
+        {
+            return null;
+        }
+        Expr index = Whnf(e.Arg);
+        if (!IsNatLitExt(index))
+        {
+            return null;
+        }
+        BigInteger i = GetNatVal(index);
+        Rules.Hit(Rule.ByteArrayOp);
+        return Expr.NatLit(i < bytes.Value.Length ? bytes.Value[(int)i] : 0);
+    }
+
     private Expr? ReduceNat(Expr e)
     {
         int nargs = e.GetAppNumArgs();
@@ -991,6 +1055,12 @@ public sealed class TypeChecker
                 BigInteger v = GetNatVal(arg) + 1;
                 CheckNatSize(v.GetByteCount());
                 return Expr.NatLit(v);
+            }
+            if (Env.Flags438 && a.Fn.IsConstOf(ByteArraySize) && a.Fn is ConstExpr { Levels.Length: 0 } && LitShortcut(Primitive.ByteArraySize)
+                && Whnf(a.Arg) is LitExpr { Value: ByteArrayLiteral bytes })
+            {
+                Rules.Hit(Rule.ByteArrayOp);
+                return Expr.NatLit(bytes.Value.Length);
             }
         }
         else if (nargs == 2)
@@ -1056,6 +1126,10 @@ public sealed class TypeChecker
             if (n.Equals(NatShiftRight) && Shortcut(Primitive.NatShiftRight))
             {
                 return ReduceBinNatOp((x, y) => y > int.MaxValue ? BigInteger.Zero : x >> (int)y, a);
+            }
+            if (Env.Flags438 && n.Equals(ByteArrayGetAsNat) && LitShortcut(Primitive.ByteArrayGetAsNat))
+            {
+                return ReduceByteArrayGet(a);
             }
         }
         return null;
@@ -1182,7 +1256,10 @@ public sealed class TypeChecker
         return IsDefEq(ExprOps.InstantiateRev(tt, subst), ExprOps.InstantiateRev(ss, subst));
     }
 
-    private static bool IsDefEqLevels(Level[] a, Level[] b)
+    /// <summary>Level equality, which Lean has decided completely since 4.38 and by normalizing once before that.</summary>
+    private bool IsDefEqLevel(Level a, Level b) => Env.Flags438 ? Level.IsEquivComplete(a, b) : Level.IsEquiv(a, b);
+
+    private bool IsDefEqLevels(Level[] a, Level[] b)
     {
         if (a.Length != b.Length)
         {
@@ -1190,7 +1267,7 @@ public sealed class TypeChecker
         }
         for (int i = 0; i < a.Length; i++)
         {
-            if (!Level.IsEquiv(a[i], b[i]))
+            if (!IsDefEqLevel(a[i], b[i]))
             {
                 return false;
             }
@@ -1229,7 +1306,7 @@ public sealed class TypeChecker
                 case SortExpr ts:
                     {
                         Rules.Hit(Rule.DefEqSort);
-                        bool ok = Level.IsEquiv(ts.Level, ((SortExpr)s).Level);
+                        bool ok = IsDefEqLevel(ts.Level, ((SortExpr)s).Level);
                         if (ok) { _trace?.Step(Rule.DefEqSort, t, s); }
                         return ToLBool(ok);
                     }
@@ -1269,7 +1346,51 @@ public sealed class TypeChecker
             Expr newS = Expr.Lam(pi.BinderName, pi.Domain, Expr.App(s, Expr.BVar(0)), pi.Info);
             return IsDefEq(t, newS);
         }
+        if (Env.Flags438 && EtaExpandRecursor(s) is Expr reduced)
+        {
+            Rules.Hit(Rule.DefEqEtaRec);
+            return IsDefEq(t, reduced);
+        }
         return false;
+    }
+
+    /// <summary>
+    /// A recursor still missing its major premise is a function, and for a type with rule K or eta it computes on a
+    /// variable. Apply it to variables for the missing arguments, reduce, and close the result again (lean4#15374).
+    /// </summary>
+    private Expr? EtaExpandRecursor(Expr s)
+    {
+        if (s.GetAppFn() is not ConstExpr fn || Env.Get(fn.Name) is not RecursorInfo rec)
+        {
+            return null;
+        }
+        int given = s.GetAppNumArgs();
+        if (given > rec.MajorIdx || (!rec.K && !Inductive.HasEta(Env, rec.GetMajorInduct())))
+        {
+            return null;
+        }
+        Expr type = Whnf(Infer(s));
+        Expr app = s;
+        var xs = new List<Expr>();
+        for (int i = given; i <= rec.MajorIdx; i++)
+        {
+            if (type is not PiExpr pi)
+            {
+                return null;
+            }
+            Expr x = Lctx.MkLocalDecl(pi.BinderName, pi.Domain, pi.Info);
+            xs.Add(x);
+            app = Expr.App(app, x);
+            type = Whnf(ExprOps.Instantiate1(pi.Body, x));
+        }
+        Expr? r = ReduceRecursor(app, fn, cheapRec: false, cheapProj: false);
+        if (r is null)
+        {
+            return null;
+        }
+        r = Lctx.MkLambda(xs, r);
+        _trace?.Step(Rule.DefEqEtaRec, s, r);
+        return r;
     }
 
     private bool TryEtaExpansion(Expr t, Expr s) => TryEtaExpansionCore(t, s) || TryEtaExpansionCore(s, t);
@@ -1289,7 +1410,7 @@ public sealed class TypeChecker
         {
             return false;
         }
-        if (!Inductive.IsNonRecStructure(Env, fVal.Induct))
+        if (!Inductive.HasEta(Env, fVal.Induct))
         {
             return false;
         }
@@ -1639,6 +1760,10 @@ public sealed class TypeChecker
     private bool IsDefEqUnitLike(Expr t, Expr s)
     {
         Expr tType = Whnf(Infer(t));
+        if (Env.Flags438)
+        {
+            return IsUnitLike(tType) && IsDefEqCore(tType, Infer(s));
+        }
         if (tType.GetAppFn() is not ConstExpr I || !Inductive.IsNonRecStructure(Env, I.Name))
         {
             return false;
@@ -1650,6 +1775,55 @@ public sealed class TypeChecker
             return false;
         }
         return IsDefEqCore(tType, Infer(s));
+    }
+
+    private readonly Dictionary<Expr, bool> _unitLike = new();
+
+    /// <summary>
+    /// Does the type have at most one element up to definitional equality? Since 4.38 (lean4#15372): a type with eta whose
+    /// fields are all proofs or unit-like themselves, or a function into such a type.
+    /// </summary>
+    private bool IsUnitLike(Expr type)
+    {
+        if (!_unitLike.TryGetValue(type, out bool r))
+        {
+            r = IsUnitLikeCore(type);
+            _unitLike[type] = r;
+        }
+        return r;
+    }
+
+    private bool IsUnitLikeCore(Expr type)
+    {
+        StackGuard.Check();
+        type = Whnf(type);
+        while (type is PiExpr pi)
+        {
+            type = Whnf(ExprOps.Instantiate1(pi.Body, Lctx.MkLocalDecl(pi.BinderName, pi.Domain, pi.Info)));
+        }
+        if (type.GetAppArgs(out Expr[] args) is not ConstExpr I || Env.Get(I.Name) is not InductiveInfo { HasEta: true } ival)
+        {
+            return false;
+        }
+        Expr ctorType = Env.Get(ival.Ctors[0]).InstantiateTypeLevelParams(I.Levels);
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (ctorType is not PiExpr pi)
+            {
+                return false;
+            }
+            ctorType = pi.Body;
+        }
+        ctorType = ExprOps.InstantiateRev(ctorType, args);
+        while (ctorType is PiExpr pi)
+        {
+            if (!IsProp(pi.Domain) && !IsUnitLike(pi.Domain))
+            {
+                return false;
+            }
+            ctorType = Whnf(ExprOps.Instantiate1(pi.Body, Lctx.MkLocalDecl(pi.BinderName, pi.Domain, pi.Info)));
+        }
+        return true;
     }
 
     /// <summary>
@@ -1797,7 +1971,8 @@ public sealed class TypeChecker
             _trace?.Step(Rule.DefEqEtaStruct, tn, sn);
             return true;
         }
-        r = TryStringLitExpansion(tn, sn);
+        // Gone in 4.38, where a string literal is compared by eta and projection like any other structure.
+        r = Env.Flags438 ? LBool.Undef : TryStringLitExpansion(tn, sn);
         if (r != LBool.Undef)
         {
             Rules.Hit(Rule.DefEqStringLit);

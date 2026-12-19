@@ -77,8 +77,10 @@ public static class Quot
         var lctx = new LocalContext();
         Expr alpha = lctx.MkLocalDecl(Name.Of("α"), sortU, BinderInfo.Implicit);
         Expr r = lctx.MkLocalDecl(Name.Of("r"), Expr.Arrow(alpha, Expr.Arrow(alpha, Expr.Prop)));
-        // Quot.{u} {α : Sort u} (r : α → α → Prop) : Sort u
-        env.AddCore(new QuotInfo(QuotName, [uName], lctx.MkPi([alpha, r], sortU), QuotKind.Type));
+        // Quot.{u} {α : Sort u} (r : α → α → Prop) : Sort u, and since Lean 4.38 : Sort (max 1 u), so that the quotient
+        // of a proposition is not one itself
+        Expr quotSort = env.Flags438 ? Expr.Sort(Level.MkMax(Level.One, u)) : sortU;
+        env.AddCore(new QuotInfo(QuotName, [uName], lctx.MkPi([alpha, r], quotSort), QuotKind.Type));
         Expr quotR = Expr.MkApp(Expr.Const(QuotName, [u]), alpha, r);
         Expr a = lctx.MkLocalDecl(Name.Of("a"), alpha);
         // Quot.mk.{u} {α : Sort u} (r : α → α → Prop) (a : α) : Quot r

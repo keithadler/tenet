@@ -82,7 +82,7 @@ public class Eta437Tests
     [InlineData(null, 1)]
     [InlineData(null, 2)]
     [InlineData("4.37.0", 1)]
-    [InlineData("4.38.0", 1)]
+    [InlineData("4.37.2", 1)]
     public void WhatLean437WroteIsAcceptedUnderItsRules(string? claim, int jobs)
     {
         CheckResult r = Check("eta437.ndjson", "4.37.0-rc1", claim, jobs);

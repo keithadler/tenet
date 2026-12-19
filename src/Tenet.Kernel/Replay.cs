@@ -168,7 +168,7 @@ public static class Replay
                 }
                 cs[j] = new Constructor(c.Name, c.Type);
             }
-            decls[i] = new InductiveType(t.Name, t.Type, cs);
+            decls[i] = new InductiveType(t.Name, t.Type, cs) { Flags = t.Flags };
         }
         return new InductiveDecl(types[0].LevelParams, types[0].NumParams, decls, types[0].IsUnsafe);
     }
@@ -292,8 +292,8 @@ public static class Replay
                 }
                 break;
             case InductiveInfo x when b is InductiveInfo y:
-                if ((x.NumParams, x.NumIndices, x.NumNested, x.IsRec, x.IsUnsafe, x.IsReflexive)
-                    != (y.NumParams, y.NumIndices, y.NumNested, y.IsRec, y.IsUnsafe, y.IsReflexive))
+                if ((x.NumParams, x.NumIndices, x.NumNested, x.IsRec, x.IsUnsafe, x.IsReflexive, x.Flags)
+                    != (y.NumParams, y.NumIndices, y.NumNested, y.IsRec, y.IsUnsafe, y.IsReflexive, y.Flags))
                 {
                     return "inductive metadata differs";
                 }
@@ -358,6 +358,7 @@ public static class Replay
                     Require(k.IsRec == t.IsRec, n, "isRec", t.IsRec, k.IsRec);
                     Require(k.IsUnsafe == t.IsUnsafe, n, "isUnsafe", t.IsUnsafe, k.IsUnsafe);
                     Require(k.IsReflexive == t.IsReflexive, n, "isReflexive", t.IsReflexive, k.IsReflexive);
+                    Require(k.Flags == t.Flags, n, "features", t.Flags?.ToString() ?? "none", k.Flags?.ToString() ?? "none");
                     break;
                 }
             case ConstructorInfo c:

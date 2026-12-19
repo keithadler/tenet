@@ -30,11 +30,23 @@ public sealed class Environment
     /// </summary>
     public bool Eta437 { get; set; }
 
+    /// <summary>
+    /// The Lean that wrote this environment's declarations has the 4.38 kernel (see
+    /// <see cref="LeanVersion.KernelHasFlags438"/>). It includes the 4.37 rules, so set <see cref="Eta437"/> with it, as
+    /// <see cref="UseRulesOf"/> does. Every inductive declaration must then carry its <see cref="InductiveFlags"/>.
+    /// </summary>
+    public bool Flags438 { get; set; }
+
     /// <summary>Set every rule that depends on the Lean version from the version string an export or .olean carries.</summary>
-    public void UseRulesOf(string? leanVersion)
+    /// <param name="declaresFlags">
+    /// The file's format carries the feature flags of inductive types, which only the 4.38 kernel and later write. It
+    /// settles the rules when the version string cannot be read.
+    /// </param>
+    public void UseRulesOf(string? leanVersion, bool declaresFlags = false)
     {
         NativeReductionRemoved = LeanVersion.KernelHasNoNativeReduction(leanVersion);
-        Eta437 = LeanVersion.KernelHasEta437(leanVersion);
+        Flags438 = declaresFlags || LeanVersion.KernelHasFlags438(leanVersion);
+        Eta437 = Flags438 || LeanVersion.KernelHasEta437(leanVersion);
     }
 
     private Environment(Environment parent, HashSet<Name>? hidden)
@@ -43,6 +55,7 @@ public sealed class Environment
         _hidden = hidden;
         NativeReductionRemoved = parent.NativeReductionRemoved;
         Eta437 = parent.Eta437;
+        Flags438 = parent.Flags438;
         _quotInitialized = parent._quotInitialized && (hidden is null || !hidden.Contains(Quot.QuotName));
     }
 
@@ -148,6 +161,33 @@ public sealed class Environment
         return state == 1;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> _charsOk = new();
+
+    /// <summary>
+    /// Whether a string literal denotes a <c>String</c> under the 4.38 rules: the type passes
+    /// <see cref="Primitive.StringLiteralType"/>, and every character of the literal is encoded by the environment's own
+    /// <c>String.utf8EncodeChar</c> to the bytes the literal is taken to hold. Remembered per character.
+    /// </summary>
+    internal bool StringLitOk(string s)
+    {
+        if (!Primitives.Validate)
+        {
+            return true;
+        }
+        if (!PrimitiveOk(Primitive.StringLiteralType))
+        {
+            return false;
+        }
+        foreach (System.Text.Rune r in s.EnumerateRunes())
+        {
+            if (!_charsOk.GetOrAdd(r.Value, c => Primitives.CheckCharEncoding(this, c)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>
     /// The primitives this environment was asked about and refused to shortcut. Empty on a real Lean library; a
     /// non-empty list means some constant named after a primitive is not that primitive, and the kernel unfolded
@@ -159,7 +199,8 @@ public sealed class Environment
         var bad = new List<Primitive>();
         foreach (Primitive p in System.Enum.GetValues<Primitive>())
         {
-            if (Volatile.Read(ref _primitives[(int)p]) == 2)
+            // a string literal can also be refused for one of its characters, with the type itself in order
+            if (Volatile.Read(ref _primitives[(int)p]) == 2 || (p == Primitive.StringLiteralType && _charsOk.Values.Contains(false)))
             {
                 bad.Add(p);
             }

@@ -140,6 +140,11 @@ public sealed class OleanChecker : IDisposable
         }
         path ??= _search.Find(module) ?? throw new FileNotFoundException($"cannot find module '{module}' in the search path:\n  " + string.Join("\n  ", _search.Roots), module.ToString());
         var m = new OleanModule(path);
+        if (LeanVersion.FlagsMismatch(m.LeanVersion, m.DeclaresFlags) is string mismatch)
+        {
+            m.Dispose();
+            throw new OleanFormatException(path, mismatch);
+        }
         if (_modules.Count == 0)
         {
             _search.AddToolchainFor(m.LeanVersion);
@@ -287,8 +292,9 @@ public sealed class OleanChecker : IDisposable
         }
         if (_modules.Count > 0)
         {
-            result.LeanVersion = _modules.Values.First().LeanVersion;
-            env.UseRulesOf(result.LeanVersion);
+            OleanModule first = _modules.Values.First();
+            result.LeanVersion = first.LeanVersion;
+            env.UseRulesOf(result.LeanVersion, first.DeclaresFlags);
         }
 
         // Modules to check, in import order.

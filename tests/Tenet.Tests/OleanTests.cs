@@ -165,7 +165,8 @@ public class OleanTests
             return;
         }
         using var m = new OleanModule(Path.Combine(lib, "Init", "Prelude.olean"));
-        Assert.Equal(2, m.FormatVersion);
+        Assert.InRange(m.FormatVersion, 2, 5);
+        Assert.Equal(LeanVersion.KernelHasFlags438(m.LeanVersion), m.DeclaresFlags);
         Assert.StartsWith("4.", m.LeanVersion, StringComparison.Ordinal);
         Assert.Equal(40, m.GitHash.Length);
         Assert.Empty(m.Imports);
@@ -222,7 +223,7 @@ public class OleanTests
             if (e is InductiveInfo ei)
             {
                 var ci = (InductiveInfo)c;
-                Assert.Equal((ei.NumParams, ei.NumIndices, ei.NumNested, ei.IsRec, ei.IsReflexive), (ci.NumParams, ci.NumIndices, ci.NumNested, ci.IsRec, ci.IsReflexive));
+                Assert.Equal((ei.NumParams, ei.NumIndices, ei.NumNested, ei.IsRec, ei.IsReflexive, ei.Flags), (ci.NumParams, ci.NumIndices, ci.NumNested, ci.IsRec, ci.IsReflexive, ci.Flags));
             }
             if (e is DefinitionInfo ed)
             {

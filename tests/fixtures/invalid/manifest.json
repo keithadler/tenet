@@ -128,6 +128,25 @@
       "cascade": [
         "Rose"
       ]
+    },
+    {
+      "file": "string-invariant.ndjson",
+      "why": "Declares a String whose second field is a proof that the string is empty, and a String.ofList that returns the empty string. Since Lean 4.38 the kernel reads the first field of a string literal as its UTF-8 bytes and gives the literal a second field without asking, so the proof carried by \"ab\" is one of False.",
+      "rejects": "boom",
+      "defenseOff": "TENET_NO_PRIMITIVE_CHECK",
+      "found": "Written while adding the Lean 4.38 rules, to attack the new string literals. Lean's own kernel, which assumes the official prelude, accepts it.",
+      "outcome": "rejected"
+    },
+    {
+      "file": "bytearray-operations.ndjson",
+      "why": "Declares ByteArray.size and ByteArray.getAsNat! as functions that always return 0 and proves that they do. Lean 4.38 computes both on a byte array literal from their names, which contradicts those proofs.",
+      "rejects": "sizeBoom",
+      "cascade": [
+        "getBoom"
+      ],
+      "defenseOff": "TENET_NO_PRIMITIVE_CHECK",
+      "found": "Written while adding the Lean 4.38 rules, to attack the new accelerated operations. Lean's own kernel, which assumes the official prelude, accepts it.",
+      "outcome": "rejected"
     }
   ]
 }

@@ -189,6 +189,29 @@ public sealed class QuotInfo : ConstantInfo
     public override string KindName => "quot";
 }
 
+/// <summary>
+/// The features an inductive type declares since Lean 4.38 (lean4#16595). Earlier kernels worked them out from the
+/// type; now the declaration claims them and the kernel checks that the claim is allowed.
+/// </summary>
+/// <param name="IsImpredicative">Lives in Prop and may have fields of any universe; it then eliminates only into Prop.</param>
+/// <param name="IsK">Has rule K: a proposition with one constructor that takes no fields.</param>
+/// <param name="HasProjections">Terms of the type can be projected: one constructor and no indices.</param>
+/// <param name="HasEta">Has eta for structures: projections, and no recursion.</param>
+/// <param name="HasLargeElim">The recursor eliminates into every universe, and computes. Without it, it does neither.</param>
+public readonly record struct InductiveFlags(bool IsImpredicative, bool IsK, bool HasProjections, bool HasEta, bool HasLargeElim)
+{
+    public override string ToString()
+    {
+        var on = new List<string>();
+        if (IsImpredicative) { on.Add("impredicative"); }
+        if (IsK) { on.Add("k"); }
+        if (HasProjections) { on.Add("projections"); }
+        if (HasEta) { on.Add("eta"); }
+        if (HasLargeElim) { on.Add("largeElim"); }
+        return "[" + string.Join(", ", on) + "]";
+    }
+}
+
 public sealed class InductiveInfo : ConstantInfo
 {
     public readonly int NumParams;
@@ -199,10 +222,19 @@ public sealed class InductiveInfo : ConstantInfo
     public readonly int NumNested;
     public readonly bool IsRec;
     private readonly bool _isUnsafe;
+    /// <summary>Some constructor takes a function into the block. Recorded by Lean up to 4.37; false from 4.38 on.</summary>
     public readonly bool IsReflexive;
+    /// <summary>The features the type declares, or null when it was written by a Lean older than 4.38.</summary>
+    public readonly InductiveFlags? Flags;
+
+    // The flags of a type that is installed but not checked yet are only claims, so the shape they promise is asked for
+    // again here: a reader of these can rely on there being exactly one constructor.
+    public bool HasProjections => Flags is { HasProjections: true } && Ctors.Length == 1 && NumIndices == 0;
+    public bool HasEta => Flags is { HasEta: true } && HasProjections && !IsRec;
+    public bool HasLargeElim => Flags is { HasLargeElim: true };
 
     public InductiveInfo(Name name, Name[] levelParams, Expr type, int numParams, int numIndices, Name[] all, Name[] ctors,
-                         int numNested, bool isRec, bool isUnsafe, bool isReflexive)
+                         int numNested, bool isRec, bool isUnsafe, bool isReflexive, InductiveFlags? flags = null)
         : base(name, levelParams, type)
     {
         NumParams = numParams;
@@ -213,6 +245,7 @@ public sealed class InductiveInfo : ConstantInfo
         IsRec = isRec;
         _isUnsafe = isUnsafe;
         IsReflexive = isReflexive;
+        Flags = flags;
     }
 
     public override string KindName => "inductive";
@@ -437,7 +470,11 @@ public sealed class MutualDefinitionDecl : Declaration
 
 public sealed record Constructor(Name Name, Expr Type);
 
-public sealed record InductiveType(Name Name, Expr Type, Constructor[] Ctors);
+public sealed record InductiveType(Name Name, Expr Type, Constructor[] Ctors)
+{
+    /// <summary>The features the type declares. Required under the 4.38 rules and refused under the earlier ones.</summary>
+    public InductiveFlags? Flags { get; init; }
+}
 
 /// <summary>A (mutual, possibly nested) inductive declaration: the kernel derives constructors' metadata and the recursors.</summary>
 public sealed class InductiveDecl : Declaration

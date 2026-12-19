@@ -5,6 +5,27 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Lean 4.38.** Its kernel decides differently and it writes both file formats differently, so Tenet has a third set of
+  rules, used for files that Lean 4.38 and later wrote; files of earlier versions are checked exactly as before.
+  - `.olean` format 5 and export format 3.2. Big numbers are byte arrays instead of GMP integers; one that Lean would
+    not write (a partial digit, a leading zero digit, a number small enough for the pointer, a size past the capacity,
+    the file or 16 MB) is refused. A file whose format does not go with the Lean version it names is declined.
+  - An inductive type declares whether it is impredicative, has rule K, projections, eta and large elimination
+    (lean4#16595, #13851). Every claim is checked, the constructors are checked while the types are still opaque, and a
+    file that leaves a claim out is malformed.
+  - String literals are their UTF-8 bytes and byte arrays have literals (lean4#16917), with `ByteArray.size` and
+    `ByteArray.getAsNat!` computed on them.
+  - Universe levels are compared completely, for equality and for order. `TENET_COMPLETE_LEVELS` uses the same
+    comparison for earlier files, which no longer stops at eight parameters.
+  - Eta for partially applied recursors (lean4#15374), unit-like types with fields (lean4#15372), `Quot` in
+    `Sort (max 1 u)`, and nested occurrences told apart by binder names (lean4#16524).
+- Two files in the negative corpus that Lean 4.38's own kernel accepts. Since a string carries a proof that its bytes are
+  valid and the kernel gives every literal one, a file whose `String` asks for something false gets a proof of `False`.
+  Tenet takes a literal for what it says only after checking that the file's `String.ofList` builds the same bytes,
+  and the byte array operations only where the file's definitions are those functions (docs/divergences.md).
+- The differential harness flips the features of inductive types and changes byte array literals.
+
 ## [0.11.6] - 2026-12-17
 
 ### Fixed

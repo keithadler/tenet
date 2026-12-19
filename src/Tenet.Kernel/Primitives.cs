@@ -30,6 +30,11 @@ public enum Primitive
     /// <summary>The type a string literal denotes, together with the constructor its expansion goes through.</summary>
     StringLiteralType,
 
+    /// <summary>The type a byte array literal denotes (Lean 4.38): a structure over an array of <c>UInt8</c>.</summary>
+    ByteArrayLiteralType,
+
+    ByteArraySize, ByteArrayGetAsNat,
+
     NatSucc, NatPred, NatAdd, NatSub, NatMul, NatPow, NatBeq, NatBle,
     NatDiv, NatMod, NatGcd, NatLand, NatLor, NatXor, NatShiftLeft, NatShiftRight,
 }
@@ -48,6 +53,9 @@ public static class Primitives
     {
         Primitive.NatLiteralType => Nat,
         Primitive.StringLiteralType => Name.Of("String"),
+        Primitive.ByteArrayLiteralType => Name.Of("ByteArray"),
+        Primitive.ByteArraySize => Name.Of("ByteArray", "size"),
+        Primitive.ByteArrayGetAsNat => Name.Of("ByteArray", "getAsNat!"),
         Primitive.NatSucc => Name.Of("Nat", "succ"),
         Primitive.NatPred => Name.Of("Nat", "pred"),
         Primitive.NatAdd => Name.Of("Nat", "add"),
@@ -78,7 +86,8 @@ public static class Primitives
     /// </summary>
     public static bool EquationsKnown(Primitive p) => p is
         Primitive.NatSucc or Primitive.NatPred or Primitive.NatAdd or Primitive.NatSub
-        or Primitive.NatMul or Primitive.NatPow or Primitive.NatBeq or Primitive.NatBle;
+        or Primitive.NatMul or Primitive.NatPow or Primitive.NatBeq or Primitive.NatBle
+        or Primitive.ByteArraySize or Primitive.ByteArrayGetAsNat;
 
     /// <summary>Check one primitive against its equations. Never throws: a primitive that does not check is one the kernel will not shortcut.</summary>
     internal static bool Check(Environment env, Primitive p)
@@ -95,9 +104,14 @@ public static class Primitives
 
     private static bool CheckCore(Environment env, Primitive p)
     {
-        if (p == Primitive.StringLiteralType)
+        switch (p)
         {
-            return CheckStringLiteralType(env);
+            case Primitive.StringLiteralType:
+                return env.Flags438 ? CheckStringStructure(env) : CheckStringLiteralType(env);
+            case Primitive.ByteArrayLiteralType:
+                return CheckByteArrayType(env);
+            case Primitive.ByteArraySize or Primitive.ByteArrayGetAsNat:
+                return Ok(env, Primitive.ByteArrayLiteralType) && CheckByteArrayOp(env, p);
         }
         if (env.Find(Nat) is not InductiveInfo natInd)
         {
@@ -259,6 +273,171 @@ public static class Primitives
             var tc = new TypeChecker(env) { SkipPrimitives = true };
             Expr built = Inductive.StringLitToConstructor(env, Expr.StrLit("a"));
             return tc.IsDefEq(tc.Check(built), Expr.Const(str, []));
+        }
+        catch (KernelException)
+        {
+            return false;
+        }
+    }
+
+    // ---- the literals of Lean 4.38 (lean4#16917)
+    //
+    // The kernel takes `b.1` of a byte array literal to be `Array.mk [UInt8.ofNat b₁, ...]` and `s.1` of a string literal
+    // to be the byte array literal of its UTF-8 encoding. The first is harmless once the pieces have their types: the
+    // literal is then just another way to write `ByteArray.mk (Array.mk ...)`. The second is not. A string has a second
+    // field, a proof that its bytes are valid, and the kernel hands one out with every literal: in a file whose `String`
+    // asks for a proof of `False` there, `"a".2` is that proof. So the literal has to be a string the file can actually
+    // build. `String.ofList` builds it, and what is checked here is that its bytes are the literal's, by equations over
+    // variables for the list and by evaluation for each character.
+
+    private static readonly Expr UInt8 = Expr.Const(Name.Of("UInt8"), []);
+    private static readonly Expr CharE = Expr.Const(Name.Of("Char"), []);
+    private static readonly Expr NatE = Expr.Const(Nat, []);
+
+    private static Expr ListOf(Expr a) => Expr.App(Expr.Const(Name.Of("List"), [Level.Zero]), a);
+    private static Expr ArrayUInt8() => Expr.App(Expr.Const(Name.Of("Array"), [Level.Zero]), UInt8);
+
+    private static bool HasType(Environment env, Expr e, Expr type)
+    {
+        var tc = new TypeChecker(env) { SkipPrimitives = true, ValidatingLiterals = true };
+        return tc.IsDefEq(tc.Check(e, []), type);
+    }
+
+    /// <summary>A type with these constructors' worth of shape: closed, no indices, with eta and one constructor.</summary>
+    private static bool IsPlainStructure(Environment env, Name n, int numParams) =>
+        env.Find(n) is InductiveInfo { NumIndices: 0, IsUnsafe: false, HasEta: true } i && i.NumParams == numParams;
+
+    private static bool CheckByteArrayType(Environment env)
+    {
+        Name byteArray = NameOf(Primitive.ByteArrayLiteralType);
+        if (!env.Flags438 || !Ok(env, Primitive.NatLiteralType) || !IsPlainStructure(env, byteArray, 0) || !IsPlainStructure(env, Name.Of("Array"), 1))
+        {
+            return false;
+        }
+        var info = (InductiveInfo)env.Get(byteArray);
+        var arrayInfo = (InductiveInfo)env.Get(Name.Of("Array"));
+        return info.LevelParams.Length == 0
+            && arrayInfo.Ctors[0].Equals(Name.Of("Array", "mk"))
+            && env.Find(info.Ctors[0]) is ConstructorInfo { NumFields: 1 }
+            && env.Find(arrayInfo.Ctors[0]) is ConstructorInfo { NumFields: 1 }
+            && HasType(env, Expr.Const(info.Ctors[0], []), Expr.Arrow(ArrayUInt8(), Expr.ByteArrayType))
+            && HasType(env, Inductive.ArrayMkUInt8, Expr.Arrow(ListOf(UInt8), ArrayUInt8()))
+            && HasType(env, Inductive.ListNilUInt8, ListOf(UInt8))
+            && HasType(env, Inductive.ListConsUInt8, Expr.Arrow(UInt8, Expr.Arrow(ListOf(UInt8), ListOf(UInt8))))
+            && HasType(env, Expr.Const(Name.Of("UInt8", "ofNat"), []), Expr.Arrow(NatE, UInt8));
+    }
+
+    private static bool CheckByteArrayOp(Environment env, Primitive p)
+    {
+        Name name = NameOf(p);
+        if (env.Find(name) is not DefinitionInfo { Safety: DefinitionSafety.Safe } def || def.LevelParams.Length != 0)
+        {
+            return false;
+        }
+        Expr f = Expr.Const(name, []);
+        Expr zero = Expr.Const(Name.Of("Nat", "zero"), []);
+        Expr Succ(Expr e) => Expr.App(Expr.Const(Name.Of("Nat", "succ"), []), e);
+        Expr mk = Expr.Const(((InductiveInfo)env.Get(NameOf(Primitive.ByteArrayLiteralType))).Ctors[0], []);
+        Expr Bytes(Expr list) => Expr.App(mk, Expr.App(Inductive.ArrayMkUInt8, list));
+
+        var tc = new TypeChecker(env) { SkipPrimitives = true, ValidatingLiterals = true };
+        Expr x = tc.Lctx.MkLocalDecl(Name.Of("x"), UInt8);
+        Expr l = tc.Lctx.MkLocalDecl(Name.Of("l"), ListOf(UInt8));
+        Expr i = tc.Lctx.MkLocalDecl(Name.Of("i"), NatE);
+        Expr nil = Inductive.ListNilUInt8;
+        Expr cons = Expr.MkApp(Inductive.ListConsUInt8, x, l);
+
+        if (p == Primitive.ByteArraySize)
+        {
+            //  size [] ≡ 0                size (x :: l) ≡ succ (size l)
+            return SameType(env, def.Type, Expr.Arrow(Expr.ByteArrayType, NatE))
+                && tc.IsDefEq(Expr.App(f, Bytes(nil)), zero)
+                && tc.IsDefEq(Expr.App(f, Bytes(cons)), Succ(Expr.App(f, Bytes(l))));
+        }
+        //  get [] i ≡ 0               get (x :: l) (succ i) ≡ get l i
+        //  get (UInt8.ofNat n :: l) 0 ≡ n, for each of the 256 bytes
+        if (!SameType(env, def.Type, Expr.Arrow(Expr.ByteArrayType, Expr.Arrow(NatE, NatE)))
+            || !tc.IsDefEq(Expr.MkApp(f, Bytes(nil), i), zero)
+            || !tc.IsDefEq(Expr.MkApp(f, Bytes(cons), Succ(i)), Expr.MkApp(f, Bytes(l), i)))
+        {
+            return false;
+        }
+        // Reducing a byte is arithmetic modulo 2^8, so this part may use the arithmetic shortcuts, checked on their own.
+        var eval = new TypeChecker(env, tc.Lctx) { ValidatingLiterals = true };
+        for (int b = 0; b < 256; b++)
+        {
+            Expr list = Expr.MkApp(Inductive.ListConsUInt8, Expr.App(Expr.Const(Name.Of("UInt8", "ofNat"), []), Expr.NatLit(b)), l);
+            if (!eval.IsDefEq(Expr.MkApp(f, Bytes(list), zero), Expr.NatLit(b)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// <c>String</c> is a structure whose first field is a byte array, and <c>String.ofList cs</c> holds the bytes
+    /// <c>String.utf8EncodeChar</c> gives for each character, one after the other. With <see cref="CheckCharEncoding"/>
+    /// for its characters, that makes a literal equal to <c>String.ofList</c> of them.
+    /// </summary>
+    private static bool CheckStringStructure(Environment env)
+    {
+        Name str = NameOf(Primitive.StringLiteralType);
+        if (!Ok(env, Primitive.ByteArrayLiteralType) || !IsPlainStructure(env, str, 0) || env.Get(str).LevelParams.Length != 0)
+        {
+            return false;
+        }
+        Expr ofList = Expr.Const(Name.Of("String", "ofList"), []);
+        Expr encode = Expr.Const(Name.Of("String", "utf8EncodeChar"), []);
+        Expr append = Expr.App(Expr.Const(Name.Of("List", "append"), [Level.Zero]), UInt8);
+        Expr listUInt8 = ListOf(UInt8);
+        Expr consChar = Expr.App(Expr.Const(Name.Of("List", "cons"), [Level.Zero]), CharE);
+        Expr nilChar = Expr.App(Expr.Const(Name.Of("List", "nil"), [Level.Zero]), CharE);
+        if (!HasType(env, ofList, Expr.Arrow(ListOf(CharE), Expr.StringType))
+            || !HasType(env, encode, Expr.Arrow(CharE, listUInt8))
+            || !HasType(env, append, Expr.Arrow(listUInt8, Expr.Arrow(listUInt8, listUInt8)))
+            || !HasType(env, consChar, Expr.Arrow(CharE, Expr.Arrow(ListOf(CharE), ListOf(CharE))))
+            || !HasType(env, nilChar, ListOf(CharE))
+            || !HasType(env, Expr.Const(Name.Of("Char", "ofNat"), []), Expr.Arrow(NatE, CharE)))
+        {
+            return false;
+        }
+
+        var tc = new TypeChecker(env) { SkipPrimitives = true, ValidatingLiterals = true };
+        Expr s = tc.Lctx.MkLocalDecl(Name.Of("s"), Expr.StringType);
+        if (!tc.IsDefEq(tc.Infer(Expr.Proj(str, 0, s)), Expr.ByteArrayType))
+        {
+            return false;
+        }
+        Expr c = tc.Lctx.MkLocalDecl(Name.Of("c"), CharE);
+        Expr cs = tc.Lctx.MkLocalDecl(Name.Of("cs"), ListOf(CharE));
+        Expr x = tc.Lctx.MkLocalDecl(Name.Of("x"), UInt8);
+        Expr l = tc.Lctx.MkLocalDecl(Name.Of("l"), listUInt8);
+        Expr r = tc.Lctx.MkLocalDecl(Name.Of("r"), listUInt8);
+        Expr nil = Inductive.ListNilUInt8;
+        Expr Cons(Expr h, Expr t) => Expr.MkApp(Inductive.ListConsUInt8, h, t);
+        Expr Append(Expr a, Expr b) => Expr.MkApp(append, a, b);
+        // the list of bytes of `String.ofList cs`: through String, ByteArray and Array, each by its only relevant field
+        Expr Data(Expr chars) => Expr.Proj(Name.Of("Array"), 0, Expr.Proj(NameOf(Primitive.ByteArrayLiteralType), 0, Expr.Proj(str, 0, Expr.App(ofList, chars))));
+
+        //  data [] ≡ []               data (c :: cs) ≡ encode c ++ data cs
+        //  [] ++ r ≡ r                (x :: l) ++ r ≡ x :: (l ++ r)
+        return tc.IsDefEq(Data(nilChar), nil)
+            && tc.IsDefEq(Data(Expr.MkApp(consChar, c, cs)), Append(Expr.App(encode, c), Data(cs)))
+            && tc.IsDefEq(Append(nil, r), r)
+            && tc.IsDefEq(Append(Cons(x, l), r), Cons(x, Append(l, r)));
+    }
+
+    /// <summary>The environment's own encoder gives this character the bytes a literal is taken to hold for it.</summary>
+    internal static bool CheckCharEncoding(Environment env, int codePoint)
+    {
+        try
+        {
+            Span<byte> buffer = stackalloc byte[4];
+            int n = new System.Text.Rune(codePoint).EncodeToUtf8(buffer);
+            Expr ch = Expr.App(Expr.Const(Name.Of("Char", "ofNat"), []), Expr.NatLit(codePoint));
+            return new TypeChecker(env) { ValidatingLiterals = true }
+                .IsDefEq(Expr.App(Expr.Const(Name.Of("String", "utf8EncodeChar"), []), ch), Inductive.ByteList(buffer[..n]));
         }
         catch (KernelException)
         {

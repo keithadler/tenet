@@ -87,7 +87,7 @@ public static class ExportChecker
         }
         var result = new CheckResult();
         var env = new Environment();
-        env.UseRulesOf(file.Meta?.LeanVersion);
+        file.UseRules(env);
         result.Environment = env;
         var total = Stopwatch.StartNew();
         int index = 0;
@@ -213,7 +213,7 @@ public static class ExportChecker
             case ExportInductive ind:
                 foreach (ExportInductiveVal t in ind.Types)
                 {
-                    env.AddCore(new InductiveInfo(t.Name, t.LevelParams, t.Type, t.NumParams, t.NumIndices, t.All, t.Ctors, t.NumNested, t.IsRec, t.IsUnsafe, t.IsReflexive));
+                    env.AddCore(new InductiveInfo(t.Name, t.LevelParams, t.Type, t.NumParams, t.NumIndices, t.All, t.Ctors, t.NumNested, t.IsRec, t.IsUnsafe, t.IsReflexive, t.Flags));
                 }
                 foreach (ExportConstructorVal c in ind.Ctors)
                 {
@@ -284,7 +284,7 @@ public static class ExportChecker
                     ?? throw new KernelException($"exported inductive '{t.Name}' lists constructor '{cname}' but the block does not define it");
                 ctors[j] = new Constructor(c.Name, c.Type);
             }
-            types[i] = new InductiveType(t.Name, t.Type, ctors);
+            types[i] = new InductiveType(t.Name, t.Type, ctors) { Flags = t.Flags };
         }
         return new InductiveDecl(first.LevelParams, first.NumParams, types, first.IsUnsafe);
     }
@@ -319,6 +319,7 @@ public static class ExportChecker
             Require(k.IsRec == t.IsRec, t.Name, "isRec", t.IsRec, k.IsRec);
             Require(k.IsUnsafe == t.IsUnsafe, t.Name, "isUnsafe", t.IsUnsafe, k.IsUnsafe);
             Require(k.IsReflexive == t.IsReflexive, t.Name, "isReflexive", t.IsReflexive, k.IsReflexive);
+            Require(k.Flags == t.Flags, t.Name, "features", t.Flags?.ToString() ?? "none", k.Flags?.ToString() ?? "none");
         }
         foreach (ExportConstructorVal c in ind.Ctors)
         {
@@ -457,7 +458,7 @@ public static class ExportChecker
     private static CheckResult CheckParallel(ExportFile file, CheckOptions options)
     {
         var env = new Environment();
-        env.UseRulesOf(file.Meta?.LeanVersion);
+        file.UseRules(env);
         using var tally = new Tally();
 
         // Phase 1: every constant, unchecked, and the position of each name in the export.
@@ -743,7 +744,7 @@ public static class ExportChecker
                     int i = declCount++;
                     if (i == 0)
                     {
-                        env.UseRulesOf(file.Meta?.LeanVersion);
+                        file.UseRules(env);
                     }
                     bool dup = false;
                     foreach (Name n in NamesOf(decl))

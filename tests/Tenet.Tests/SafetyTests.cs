@@ -380,6 +380,10 @@ public class SafetyTests
             checker.Load([(m, init)]);
 
             var env = new Environment();
+            env.UseRulesOf(checker.Modules[m].LeanVersion, checker.Modules[m].DeclaresFlags);
+            // Byte array literals came with Lean 4.38; asked about earlier, the answer is a refusal by design.
+            Primitive[] primitives = Enum.GetValues<Primitive>()
+                .Where(p => env.Flags438 || p is not (Primitive.ByteArrayLiteralType or Primitive.ByteArraySize or Primitive.ByteArrayGetAsNat)).ToArray();
             var seen = new HashSet<Name>();
             void Add(Name n)
             {
@@ -396,9 +400,9 @@ public class SafetyTests
                     env.AddCore(ci);
                 }
             }
-            foreach (Primitive p in Enum.GetValues<Primitive>())
+            foreach (Primitive p in primitives)
             {
-                if (p is Primitive.NatLiteralType or Primitive.StringLiteralType)
+                if (!p.ToString().StartsWith("Nat", StringComparison.Ordinal) || p == Primitive.NatLiteralType)
                 {
                     continue;   // these name a type, not a Nat operation
                 }
@@ -406,12 +410,14 @@ public class SafetyTests
             }
             foreach (string n in new[] { "Nat", "Nat.zero", "Nat.succ", "Bool", "Bool.true", "Bool.false",
                                          "String", "String.mk", "String.ofList", "Char", "Char.ofNat",
-                                         "List", "List.nil", "List.cons" })
+                                         "List", "List.nil", "List.cons", "List.append", "String.utf8EncodeChar",
+                                         "ByteArray", "ByteArray.mk", "ByteArray.size", "ByteArray.getAsNat!", "Array", "Array.mk",
+                                         "UInt8", "UInt8.ofNat" })
             {
                 Add(Name.Parse(n));
             }
 
-            var failing = Enum.GetValues<Primitive>().Where(p => !env.PrimitiveOk(p)).ToList();
+            var failing = primitives.Where(p => !env.PrimitiveOk(p)).ToList();
             Assert.True(failing.Count == 0,
                 $"{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(init))))}: "
                 + $"{string.Join(", ", failing)} did not validate, so the kernel will unfold them instead");

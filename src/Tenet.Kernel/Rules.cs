@@ -166,6 +166,21 @@ public enum Rule
     DefEqOffset,
 
     /// <summary>
+    /// A partially applied recursor of a type with rule K or eta, applied to variables for what is missing, reduced and
+    /// closed again. Since Lean 4.38 (lean4#15374).
+    /// </summary>
+    DefEqEtaRec,
+
+    /// <summary>
+    /// The first field of a string literal is the byte array literal of its UTF-8 encoding, and the field of a byte array
+    /// literal is the array of its bytes. Since Lean 4.38 (lean4#16917), in place of <see cref="StringLitToCtor"/>.
+    /// </summary>
+    LitProj,
+
+    /// <summary>ByteArray.size and ByteArray.getAsNat! on literals, computed. Since Lean 4.38 (lean4#16917).</summary>
+    ByteArrayOp,
+
+    /// <summary>
     /// The lazy delta loop: where both sides have delta-reducible heads, unfold the one with the greater height,
     /// so a shared definition is not unfolded on both sides at once.
     /// </summary>

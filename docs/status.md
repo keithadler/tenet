@@ -190,6 +190,8 @@ toolchain and checks its whole `Init` library in place.
 
 | Toolchain | `.olean` format | Declarations in `Init` | Result |
 | --- | --- | --- | --- |
+| 4.38.0-rc1 | 5 | 70,315 | 0 failures |
+| 4.37.1 | 4 | 68,123 | 0 failures |
 | 4.37.0-rc1 | 4 | 68,123 | 0 failures |
 | 4.36.0 | 2 | 64,828 | 0 failures |
 | 4.35.0 | 2 | 64,658 | 0 failures |
@@ -330,8 +332,8 @@ runs a 15-variant differential test on every push.
 - Inductive types: mutual, indexed, reflexive, nested; recursor generation; comparison of
   every derived field with the export.
 - Quotients.
-- Export reader for format 3.0 and 3.1.
-- `.olean` reader (format versions 2 and 3, GMP and native big numbers, the module system's
+- Export reader for format 3.0, 3.1 and 3.2.
+- `.olean` reader (format versions 1 to 5, GMP, native and byte array big numbers, the module system's
   `.olean.private` part merged) and in-place checking with lazily decoded imports.
 
 ## Limits

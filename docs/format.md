@@ -29,6 +29,14 @@ reading, as it has no effect on type checking.
   the types and constructors as input and treats the rest as the claim to verify.
 - `quot` lines carry the four quotient constants; Tenet regenerates them and compares.
 
+## 3.2
+
+Written by Lean 4.38 and later. Two additions, and a file of one layout that names a Lean of the other is declined:
+
+- An inductive type has the booleans `isImpredicative`, `isK`, `hasProjections`, `hasEta` and `hasLargeElim`, and no
+  longer `isReflexive`. All five are required: each is a claim the kernel checks.
+- `{"byteArrayVal": "007f80ff", "ie": 7}` is a byte array literal, two hexadecimal digits for each byte.
+
 ## 3.0 versus 3.1
 
 | | 3.0 | 3.1 |

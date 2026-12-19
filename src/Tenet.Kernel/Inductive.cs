@@ -26,6 +26,13 @@ public static class Inductive
     public static bool IsNonRecStructure(Environment env, Name declName) =>
         env.Get(declName) is InductiveInfo i && i.Ctors.Length == 1 && i.NumIndices == 0 && !i.IsRec;
 
+    /// <summary>
+    /// May terms of this type be eta-expanded into its constructor? Since Lean 4.38 the type declares it and the kernel
+    /// has checked the claim; before, every structure could.
+    /// </summary>
+    public static bool HasEta(Environment env, Name declName) =>
+        env.Flags438 ? env.Get(declName) is InductiveInfo { HasEta: true } : IsNonRecStructure(env, declName);
+
     public static Name? IsConstructorApp(Environment env, Expr e) =>
         e.GetAppFn() is ConstExpr c && env.Find(c.Name) is ConstructorInfo ? c.Name : null;
 
@@ -90,7 +97,7 @@ public static class Inductive
     private static Expr ToCtorWhenStructure(Environment env, RecursorInfo recVal, Expr e, Func<Expr, Expr> whnf, Func<Expr, Expr> infer, Func<Expr, bool> isProp)
     {
         Name inductName = recVal.GetMajorInduct();
-        if (!IsNonRecStructure(env, inductName) || IsConstructorApp(env, e) is not null)
+        if (!HasEta(env, inductName) || IsConstructorApp(env, e) is not null)
         {
             return e;
         }
@@ -99,7 +106,11 @@ public static class Inductive
         {
             return e;
         }
-        if (env.Eta437)
+        if (env.Flags438)
+        {
+            // Nothing more to ask: a recursor only gets here when its type has large elimination.
+        }
+        else if (env.Eta437)
         {
             // Lean 4.37 (lean4#15371): no eta for a proposition that is not a subsingleton, and the test for that is
             // whether the recursor eliminates into every sort, read off as one more universe parameter than the first
@@ -141,6 +152,37 @@ public static class Inductive
         return Expr.App(Expr.Const(env.StringLiteralConstructor, []), result);
     }
 
+    private static readonly Name StringName = Name.Of("String");
+    private static readonly Name ByteArrayName = Name.Of("ByteArray");
+    private static readonly Expr UInt8Type = Expr.Const(Name.Of("UInt8"), []);
+    private static readonly Expr UInt8OfNat = Expr.Const(Name.Of("UInt8", "ofNat"), []);
+    internal static readonly Expr ArrayMkUInt8 = Expr.App(Expr.Const(Name.Of("Array", "mk"), [Level.Zero]), UInt8Type);
+    internal static readonly Expr ListConsUInt8 = Expr.App(Expr.Const(Name.Of("List", "cons"), [Level.Zero]), UInt8Type);
+    internal static readonly Expr ListNilUInt8 = Expr.App(Expr.Const(Name.Of("List", "nil"), [Level.Zero]), UInt8Type);
+
+    /// <summary>The list <c>[UInt8.ofNat b₁, ...]</c>.</summary>
+    internal static Expr ByteList(ReadOnlySpan<byte> bytes)
+    {
+        Expr result = ListNilUInt8;
+        for (int i = bytes.Length - 1; i >= 0; i--)
+        {
+            result = Expr.MkApp(ListConsUInt8, Expr.App(UInt8OfNat, Expr.NatLit(bytes[i])), result);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Projection of a string or byte array literal under the 4.38 rules (lean4#16917): the first field of a string is
+    /// the byte array literal of its UTF-8 encoding, and the only field of a byte array is <c>Array.mk [UInt8.ofNat b₁, ...]</c>.
+    /// The second field of a string, a proof, does not reduce.
+    /// </summary>
+    internal static Expr? ProjectLiteral(LitExpr c, Name structName, int idx) => c.Value switch
+    {
+        StrLiteral s when idx == 0 && structName.Equals(StringName) => Expr.ByteArrayLit(Encoding.UTF8.GetBytes(s.Value)),
+        ByteArrayLiteral b when idx == 0 && structName.Equals(ByteArrayName) => Expr.App(ArrayMkUInt8, ByteList(b.Value)),
+        _ => null,
+    };
+
     /// <summary>Iota reduction: reduce a recursor applied to a constructor application.</summary>
     /// <param name="recFn">The application's head, already computed by the caller; see Quot.TryReduceRec.</param>
     public static Expr? TryReduceRec(Environment env, Expr e, ConstExpr recFn, Func<Expr, Expr> whnf, Func<Expr, Expr> infer, Func<Expr, Expr, bool> isDefEq, Func<Expr, bool> isProp)
@@ -152,6 +194,11 @@ public static class Inductive
         e.GetAppArgs(out Expr[] recArgs);
         int majorIdx = recVal.MajorIdx;
         if (majorIdx >= recArgs.Length)
+        {
+            return null;
+        }
+        // Lean 4.38 (lean4#13851): a recursor that eliminates only into Prop does not compute.
+        if (env.Flags438 && (recVal.Rules.Length == 0 || env.Find(recVal.GetMajorInduct()) is not InductiveInfo { HasLargeElim: true }))
         {
             return null;
         }
@@ -173,7 +220,7 @@ public static class Inductive
         {
             major = NatLitToConstructor(major);
         }
-        else if (major.IsStrLit)
+        else if (major.IsStrLit && !env.Flags438)
         {
             Rules.Hit(Rule.StringLitToCtor);
             Expr ctorForm = StringLitToConstructor(env, major);
@@ -335,7 +382,7 @@ public static class Inductive
     /// <summary>The core of <c>add_inductive</c>: a mutual block with no nested occurrences.</summary>
     private sealed class AddInductiveFn
     {
-        private readonly Environment _env;
+        private Environment _env;
         private readonly LocalContext _lctx = new();
         private readonly Name[] _lparams;
         private readonly int _nparams;
@@ -387,10 +434,24 @@ public static class Inductive
         private Expr InferType(Expr t) => Tc().Infer(t);
         private bool IsDefEq(Expr a, Expr b) => Tc().IsDefEq(a, b);
 
+        /// <summary>The features the block's type at <paramref name="i"/> declares. Present on all of them, or the block was refused.</summary>
+        private InductiveFlags Flags(int i) => _indTypes[i].Flags!.Value;
+
         public void Run()
         {
+            if (_indTypes.Any(t => t.Flags is null == _env.Flags438))
+            {
+                throw new KernelException(_env.Flags438
+                    ? "an inductive type must declare its features (impredicative, K, projections, eta, large elimination) under the rules of Lean 4.38 and later"
+                    : "an inductive type declares the features introduced in Lean 4.38, but is being checked under the rules of an earlier kernel");
+            }
             _env.CheckDuplicatedUnivParams(_lparams);
             CheckInductiveTypes();
+            if (_env.Flags438)
+            {
+                RunDeclared();
+                return;
+            }
             DeclareInductiveTypes();
             CheckConstructors();
             DeclareConstructors();
@@ -399,6 +460,150 @@ public static class Inductive
             MkRecInfos();
             DeclareRecursors();
             CheckRecursors();
+        }
+
+        /// <summary>
+        /// The rest of <see cref="Run"/> for Lean 4.38 and later. What the type may do is claimed by its declaration, so
+        /// the claims are checked first, and the constructors are checked while the types are still mere axioms
+        /// (lean4#16655): nothing in a constructor may rest on a claim made by the type it belongs to.
+        /// </summary>
+        private void RunDeclared()
+        {
+            CheckBlockFlags();
+            CheckProjectionsAndEta();
+            CheckK();
+            CheckLargeElim();
+            SetElimLevel(Flags(0).HasLargeElim);
+            Environment env = _env;
+            _env = env.CreateChild();
+            foreach (InductiveType t in _indTypes)
+            {
+                _env.CheckName(t.Name);
+                _env.AddCore(new AxiomInfo(t.Name, _lparams, t.Type, _isUnsafe));
+            }
+            CheckConstructors();
+            _env = env;
+            DeclareInductiveTypes();
+            DeclareConstructors();
+            MkRecInfos();
+            DeclareRecursors();
+            CheckRecursors();
+        }
+
+        private void CheckBlockFlags()
+        {
+            if (Flags(0).IsImpredicative && !_resultLevel.NormalizesToZero())
+            {
+                throw new KernelException("inductive datatype marked as impredicative must always live in Prop");
+            }
+            for (int i = 1; i < _indTypes.Length; i++)
+            {
+                if (Flags(i).IsImpredicative != Flags(0).IsImpredicative)
+                {
+                    throw new KernelException("mutually defined inductive types must all have the same impredicativity tag");
+                }
+                if (Flags(i).HasLargeElim != Flags(0).HasLargeElim)
+                {
+                    throw new KernelException("mutually defined inductive types must all have the same large elimination tag");
+                }
+            }
+        }
+
+        private void CheckProjectionsAndEta()
+        {
+            for (int i = 0; i < _indTypes.Length; i++)
+            {
+                if (!Flags(i).HasProjections)
+                {
+                    if (Flags(i).HasEta)
+                    {
+                        throw new KernelException($"'{_indTypes[i].Name}' cannot have eta with no projections");
+                    }
+                    continue;
+                }
+                if (_indTypes[i].Ctors.Length != 1)
+                {
+                    throw new KernelException($"'{_indTypes[i].Name}' cannot have projections: it does not have exactly one constructor");
+                }
+                if (_nindices[i] != 0)
+                {
+                    throw new KernelException($"'{_indTypes[i].Name}' cannot have projections: it has indices");
+                }
+                if (Flags(i).IsImpredicative)
+                {
+                    throw new KernelException($"'{_indTypes[i].Name}' cannot have projections: it is impredicative");
+                }
+                if (Flags(i).HasEta && IsRec())
+                {
+                    throw new KernelException($"'{_indTypes[i].Name}' cannot have eta: it is recursive");
+                }
+            }
+        }
+
+        private void CheckK()
+        {
+            _kTarget = Flags(0).IsK;
+            if (!_kTarget)
+            {
+                if (Enumerable.Range(1, _indTypes.Length - 1).Any(i => Flags(i).IsK))
+                {
+                    throw new KernelException("type is incorrectly marked as K-like: not all types in the mutual block have the same flag");
+                }
+                return;
+            }
+            if (_indTypes.Length != 1)
+            {
+                throw new KernelException("type is incorrectly marked as K-like: mutual types cannot be K-like");
+            }
+            if (!_resultLevel.NormalizesToZero())
+            {
+                throw new KernelException("type is incorrectly marked as K-like: it does not always live in Prop");
+            }
+            if (_indTypes[0].Ctors.Length != 1)
+            {
+                throw new KernelException("type is incorrectly marked as K-like: it does not have exactly one constructor");
+            }
+            if (CtorHasFields(_indTypes[0].Ctors[0]))
+            {
+                throw new KernelException("type is incorrectly marked as K-like: its constructor has fields");
+            }
+        }
+
+        /// <summary>
+        /// A type may eliminate into every universe when it is never a proposition, or when it is not mutual and has no
+        /// constructor, has eta, or has rule K. The earlier kernels also allowed one constructor whose non-proof fields
+        /// all appear in the result type (<c>Acc</c>); 4.38 does not (lean4#13851).
+        /// </summary>
+        private void CheckLargeElim()
+        {
+            if (!Flags(0).HasLargeElim)
+            {
+                return;
+            }
+            const string Bad = "type is incorrectly marked as having large elimination: ";
+            if (Flags(0).IsImpredicative)
+            {
+                throw new KernelException(Bad + "impredicative types only eliminate to Prop");
+            }
+            if (_isNotZero)
+            {
+                return;
+            }
+            if (_indTypes.Length > 1)
+            {
+                throw new KernelException(Bad + "mutually recursive inductive predicates only eliminate to Prop");
+            }
+            switch (_indTypes[0].Ctors.Length)
+            {
+                case 0:
+                    return;
+                case 1 when Flags(0).HasEta || _kTarget:
+                    return;
+                case 1:
+                    throw new KernelException(Bad + "it can live in Prop and has one constructor, but has neither eta nor rule K");
+                default:
+                    throw new KernelException(Bad + "it can live in Prop but has more than one constructor");
+            }
         }
 
         private void CheckInductiveTypes()
@@ -454,7 +659,7 @@ public static class Inductive
                     _resultLevel = lvl;
                     _isNotZero = lvl.IsNotZero();
                 }
-                else if (!Level.IsEquiv(lvl, _resultLevel))
+                else if (!(_env.Flags438 ? Level.IsEquivComplete(lvl, _resultLevel) : Level.IsEquiv(lvl, _resultLevel)))
                 {
                     throw new KernelException("mutually inductive types must live in the same universe");
                 }
@@ -511,14 +716,14 @@ public static class Inductive
         private void DeclareInductiveTypes()
         {
             bool rec = IsRec();
-            bool reflexive = IsReflexive();
+            bool reflexive = !_env.Flags438 && IsReflexive();
             Name[] all = AllInductiveNames();
             for (int idx = 0; idx < _indTypes.Length; idx++)
             {
                 InductiveType indType = _indTypes[idx];
                 Name[] ctorNames = indType.Ctors.Select(c => c.Name).ToArray();
                 _env.CheckName(indType.Name);
-                _env.AddCore(new InductiveInfo(indType.Name, _lparams, indType.Type, _nparams, _nindices[idx], all, ctorNames, _nnested, rec, _isUnsafe, reflexive));
+                _env.AddCore(new InductiveInfo(indType.Name, _lparams, indType.Type, _nparams, _nindices[idx], all, ctorNames, _nnested, rec, _isUnsafe, reflexive, indType.Flags));
             }
         }
 
@@ -628,8 +833,11 @@ public static class Inductive
                         else
                         {
                             var s = (SortExpr)Tc().EnsureType(pi.Domain);
-                            // the field's universe must fit the type's, unless the type is a proposition
-                            if (!(Level.IsGeq(_resultLevel, s.Level) || _resultLevel.NormalizesToZero()))
+                            // the field's universe must fit the type's, unless the type is a proposition (since 4.38: is
+                            // declared impredicative)
+                            if (!(_env.Flags438
+                                ? Flags(idx).IsImpredicative || Level.IsGeqComplete(_resultLevel, s.Level)
+                                : Level.IsGeq(_resultLevel, s.Level) || _resultLevel.NormalizesToZero()))
                             {
                                 throw new KernelException($"universe level of type_of(arg #{i + 1}) of '{n}' is too big for the corresponding inductive datatype");
                             }
@@ -721,9 +929,11 @@ public static class Inductive
             return false;
         }
 
-        private void InitElimLevel()
+        private void InitElimLevel() => SetElimLevel(!ElimOnlyAtUniverseZero());
+
+        private void SetElimLevel(bool large)
         {
-            if (ElimOnlyAtUniverseZero())
+            if (!large)
             {
                 _elimLevel = Level.Zero;
             }
@@ -742,26 +952,18 @@ public static class Inductive
 
         private void InitKTarget()
         {
-            _kTarget = _indTypes.Length == 1 && _resultLevel.NormalizesToZero() && _indTypes[0].Ctors.Length == 1;
-            if (!_kTarget)
+            _kTarget = _indTypes.Length == 1 && _resultLevel.NormalizesToZero() && _indTypes[0].Ctors.Length == 1
+                && !CtorHasFields(_indTypes[0].Ctors[0]);
+        }
+
+        private bool CtorHasFields(Constructor c)
+        {
+            Expr it = c.Type;
+            for (int i = 0; i < _nparams && it is PiExpr pi; i++)
             {
-                return;
+                it = pi.Body;
             }
-            Expr it = _indTypes[0].Ctors[0].Type;
-            int i = 0;
-            while (it is PiExpr pi)
-            {
-                if (i < _nparams)
-                {
-                    it = pi.Body;
-                }
-                else
-                {
-                    _kTarget = false;
-                    break;
-                }
-                i++;
-            }
+            return it is PiExpr;
         }
 
         private int GetIIndices(Expr t, List<Expr> indices)
@@ -893,6 +1095,10 @@ public static class Inductive
         private RecursorRule[] MkRecRules(int dIdx, List<Expr> cs, List<Expr> minors, ref int minorIdx)
         {
             InductiveType d = _indTypes[dIdx];
+            if (_env.Flags438 && !Flags(0).HasLargeElim)
+            {
+                return [];   // such a recursor does not compute, see TryReduceRec
+            }
             Level[] lvls = GetRecLevels();
             var rules = new List<RecursorRule>();
             foreach (Constructor ctor in d.Ctors)
@@ -1209,7 +1415,9 @@ public static class Inductive
             Name? auxIName = null;
             foreach (var (nested, auxName) in _nestedAux)
             {
-                if (nested.Equals(iParams))
+                // Since 4.38 (lean4#16524) occurrences that differ in a binder's name or kind get a type each, so that the
+                // recursors keep what was written.
+                if (_env.Flags438 ? ExprOps.EqualWithBinders(nested, iParams) : nested.Equals(iParams))
                 {
                     auxIName = auxName;
                     break;
@@ -1249,10 +1457,20 @@ public static class Inductive
                     auxJCtorType = lctx.MkPi(As, auxJCtorType);
                     auxJCtors.Add(new Constructor(auxJCtorName, auxJCtorType));
                 }
-                _newTypes.Add(new InductiveType(auxJName, auxJType, auxJCtors.ToArray()));
+                _newTypes.Add(new InductiveType(auxJName, auxJType, auxJCtors.ToArray()) { Flags = AuxFlags(((InductiveInfo)jInfo).Flags) });
             }
             return result ?? throw new KernelException("internal error: nested inductive replacement produced no result");
         }
+
+        /// <summary>
+        /// What the copy of a container declares: the block's own impredicativity and elimination, since a block has one
+        /// answer for both, and the container's K and projections. Not its eta: the copy may be recursive, and a
+        /// recursive type that claims eta is refused.
+        /// </summary>
+        private InductiveFlags? AuxFlags(InductiveFlags? container) =>
+            _newTypes[0].Flags is InductiveFlags main && container is InductiveFlags j
+                ? new InductiveFlags(main.IsImpredicative, j.IsK, j.HasProjections, HasEta: false, main.HasLargeElim)
+                : null;
 
         /// <summary>
         /// A container that was rejected is still installed when checking goes on past a failure, and one whose
@@ -1335,7 +1553,7 @@ public static class Inductive
                     newCtorType = lctx.MkPi(As, newCtorType);
                     newCtors.Add(new Constructor(ctor.Name, newCtorType));
                 }
-                _newTypes[qhead] = new InductiveType(indType.Name, indType.Type, newCtors.ToArray());
+                _newTypes[qhead] = indType with { Ctors = newCtors.ToArray() };
                 qhead++;
             }
             var res = new ElimNestedResult
@@ -1404,12 +1622,42 @@ public static class Inductive
             newRecNames.Add(newRecName);
         }
 
-        foreach (InductiveType indType in d.Types)
+        DefinitionSafety safety = d.IsUnsafe ? DefinitionSafety.Unsafe : DefinitionSafety.Safe;
+
+        // The parametric arguments of the nested occurrences were not part of the auxiliary declaration: check them.
+        void CheckNestedArguments()
+        {
+            var tc = new TypeChecker(env, res.ParamsLctx, safety);
+            foreach (Expr nested in res.Aux2Nested.Values)
+            {
+                tc.Check(nested, d.LevelParams);
+            }
+        }
+
+        void AddType(InductiveType indType)
         {
             var indVal = (InductiveInfo)auxEnv.Get(indType.Name);
             env.CheckName(indVal.Name);
             env.AddCore(new InductiveInfo(indVal.Name, indVal.LevelParams, indVal.Type, indVal.NumParams, indVal.NumIndices, allIndNames,
-                                          indVal.Ctors, indVal.NumNested, indVal.IsRec, indVal.IsUnsafe, indVal.IsReflexive));
+                                          indVal.Ctors, indVal.NumNested, indVal.IsRec, indVal.IsUnsafe, indVal.IsReflexive, indVal.Flags));
+        }
+
+        if (env.Flags438)
+        {
+            // Since 4.38 they are checked before any constructor of the block is there to be used.
+            foreach (InductiveType indType in d.Types)
+            {
+                AddType(indType);
+            }
+            CheckNestedArguments();
+        }
+        foreach (InductiveType indType in d.Types)
+        {
+            if (!env.Flags438)
+            {
+                AddType(indType);
+            }
+            var indVal = (InductiveInfo)auxEnv.Get(indType.Name);
             foreach (Name ctorName in indVal.Ctors)
             {
                 var ctorVal = (ConstructorInfo)auxEnv.Get(ctorName);
@@ -1423,14 +1671,9 @@ public static class Inductive
         {
             ProcessRec(auxRec);
         }
-        DefinitionSafety safety = d.IsUnsafe ? DefinitionSafety.Unsafe : DefinitionSafety.Safe;
-        // The parametric arguments of the nested occurrences were not part of the auxiliary declaration: check them now.
+        if (!env.Flags438)
         {
-            var tc = new TypeChecker(env, res.ParamsLctx, safety);
-            foreach (Expr nested in res.Aux2Nested.Values)
-            {
-                tc.Check(nested, d.LevelParams);
-            }
+            CheckNestedArguments();
         }
         // Re-check everything the restoration rewrote.
         {
