@@ -58,6 +58,13 @@ and decides to do that from the name alone. Nothing checks that the constant cal
 checked against their defining equations over free variables (`add x 0 ≡ x`, `add x (succ y) ≡ succ (add x y)`, and
 so on); the rest are recursions with no clause form and are exercised at sampled values instead, evaluated by unfolding
 with every shortcut off.
+
+Some of those definitions recurse on a proof of termination that uses an axiom (`Nat.gcd` and `Nat.bitwise` in Lean 4.22
+to 4.26 use `propext`), and unfolding stops there. For the samples only, Tenet replaces a proof `p : Acc r x` by
+`Acc.intro x (fun y h => p.inv h)`. Two proofs of one proposition are equal, so this is an equation of the theory, though not
+a reduction Lean's kernel performs. The replacement is first type checked against the file's own `Acc`, the number of
+steps is limited, and nothing of it is used while a declaration is checked.
+
 `Primitives.EquationsKnown` says which primitive got which. A constant that fails is unfolded rather than rejected,
 so an unusual but honest prelude is checked slowly instead of refused.
 

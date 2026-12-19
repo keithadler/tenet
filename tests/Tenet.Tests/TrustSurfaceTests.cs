@@ -66,6 +66,10 @@ public class TrustSurfaceTests
         ["Bool.true"] = "AComparisonCannotReturnSomethingItsBodyDoesNot",
         ["Bool.false"] = "AComparisonCannotReturnSomethingItsBodyDoesNot",
 
+        ["Acc"] = "AnAccThatIsNotAPropositionIsNotReplaced",
+        ["Acc.intro"] = "AnAccThatIsNotAPropositionIsNotReplaced",
+        ["Acc.rec"] = "AnAccThatIsNotAPropositionIsNotReplaced",
+
         ["String"] = "AStringExpandsThroughConstantsThatHaveToBeWhatTheyAreNamed",
         ["String.mk"] = "AStringExpandsThroughConstantsThatHaveToBeWhatTheyAreNamed",
         ["String.ofList"] = "AStringExpandsThroughConstantsThatHaveToBeWhatTheyAreNamed",

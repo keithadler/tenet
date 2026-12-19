@@ -26,6 +26,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   and the byte array operations only where the file's definitions are those functions (docs/divergences.md).
 - The differential harness flips the features of inductive types and changes byte array literals.
 
+### Fixed
+- Valid proofs from Lean 4.22, 4.24 and 4.26 were rejected, or took so much memory that the check died. Since 0.11.6 the
+  `Nat` shortcuts are tested by unfolding the file's definitions, and in those versions `gcd`, `land`, `lor` and `xor`
+  recurse on a termination proof that uses `propext`, where unfolding stops. The four were then not computed, and proofs
+  that need them failed: 2,323 of them in `Init` from 4.24.0. The test now steps past such a proof by proof irrelevance,
+  after checking that the file's `Acc` allows it (docs/divergences.md). A definition that computes something else is still
+  refused, as is one that never ends. Lean 4.18, 4.28 and 4.30 and later were not affected.
+
 ## [0.11.6] - 2026-12-17
 
 ### Fixed

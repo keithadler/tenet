@@ -117,6 +117,112 @@ public class HostileTests
         });
     }
 
+    /// <summary>
+    /// <c>Nat.shiftLeft</c> by well-founded recursion on its second argument, over a termination proof that is an axiom, so
+    /// the recursion cannot be evaluated through the proof. Lean 4.24's <c>Nat.gcd</c> is stuck the same way on
+    /// <c>propext</c>. <paramref name="step"/> builds the successor case from x, the predecessor k, the whole argument, and
+    /// the recursive call.
+    /// </summary>
+    private static Environment ShiftByRecursionOnAProof(Func<Expr, Expr, Expr, Func<Expr, Expr>, Expr> step, bool accIsAProposition = true)
+    {
+        var env = new Environment();
+        AddRealNat(env);
+        Expr nat = Expr.Const(Name.Of("Nat"), []);
+        Expr Succ(Expr e) => Expr.App(Expr.Const(Name.Of("Nat", "succ"), []), e);
+        Name n = Name.Of("x");
+        Level u = Level.Param(Name.Of("u"));
+        Expr Rel(Expr a, Expr? under = null) => Expr.Arrow(a, Expr.Arrow(under ?? a, Expr.Prop));
+        Expr accC = Expr.Const(Name.Of("Acc"), [u]);
+
+        // Acc.{u} (α : Sort u) (r : α → α → Prop) : α → Prop, with intro : (x : α) → (∀ y, r y x → Acc r y) → Acc r x
+        Expr sortU = Expr.Sort(u);
+        Expr result = accIsAProposition ? Expr.Prop : Expr.Sort(Level.MkMax(Level.One, u));
+        Expr accType = Expr.Pi(n, sortU, Expr.Pi(n, Rel(Expr.BVar(0), Expr.BVar(1)), Expr.Pi(n, Expr.BVar(1), result)));
+        Expr below = Expr.Pi(n, Expr.BVar(2), Expr.Pi(n, Expr.MkApp(Expr.BVar(2), Expr.BVar(0), Expr.BVar(1)),
+            Expr.MkApp(accC, Expr.BVar(4), Expr.BVar(3), Expr.BVar(1))));
+        Expr intro = Expr.Pi(n, sortU, Expr.Pi(n, Rel(Expr.BVar(0), Expr.BVar(1)), Expr.Pi(n, Expr.BVar(1),
+            Expr.Pi(n, below, Expr.MkApp(accC, Expr.BVar(3), Expr.BVar(2), Expr.BVar(1))))));
+        env.Add(new InductiveDecl([Name.Of("u")], 2, [new InductiveType(Name.Of("Acc"), accType,
+            [new Constructor(Name.Of("Acc", "intro"), intro)])], false));
+
+        Expr lt = Expr.Const(Name.Of("lt"), []);
+        Expr AccLt(Expr x) => Expr.MkApp(Expr.Const(Name.Of("Acc"), [Level.One]), nat, lt, x);
+        Ax(env, Name.Of("lt"), Rel(nat));
+        Ax(env, Name.Of("anyLt"), Expr.Pi(n, nat, Expr.Pi(n, nat, Expr.MkApp(lt, Expr.BVar(1), Expr.BVar(0)))));
+        Ax(env, Name.Of("wf"), Expr.Pi(n, nat, AccLt(Expr.BVar(0))));
+
+        env.Add(new DefinitionDecl(Name.Of("double"), [], Expr.Arrow(nat, nat),
+            Expr.Lam(n, nat, Expr.MkApp(Expr.Const(Name.Of("Nat", "rec"), [Level.One]), Expr.Lam(n, nat, nat),
+                Expr.Const(Name.Of("Nat", "zero"), []), Expr.Lam(n, nat, Expr.Lam(n, nat, Succ(Succ(Expr.BVar(0))))), Expr.BVar(0))),
+            ReducibilityHints.Regular(1), DefinitionSafety.Safe));
+
+        // fun x y => Acc.rec (motive := fun _ _ => Nat) (fun y _ ih => Nat.rec x (fun k _ => step) y) (wf y)
+        Expr belowY = Expr.Pi(n, nat, Expr.Pi(n, Expr.MkApp(lt, Expr.BVar(0), Expr.BVar(1)), AccLt(Expr.BVar(1))));
+        Expr ihType = Expr.Pi(n, nat, Expr.Pi(n, Expr.MkApp(lt, Expr.BVar(0), Expr.BVar(2)), nat));
+        // inside: x=#6 y0=#5 y=#4 h=#3 ih=#2 k=#1 _=#0
+        Expr Rec(Expr z) => Expr.MkApp(Expr.BVar(2), z, Expr.MkApp(Expr.Const(Name.Of("anyLt"), []), z, Expr.BVar(4)));
+        Expr succCase = Expr.Lam(n, nat, Expr.Lam(n, nat, step(Expr.BVar(6), Expr.BVar(1), Expr.BVar(4), Rec)));
+        Expr minor = Expr.Lam(n, nat, Expr.Lam(n, belowY, Expr.Lam(n, ihType,
+            Expr.MkApp(Expr.Const(Name.Of("Nat", "rec"), [Level.One]), Expr.Lam(n, nat, nat), Expr.BVar(4), succCase, Expr.BVar(2)))));
+        Expr body = Expr.Lam(n, nat, Expr.Lam(n, nat, Expr.MkApp(Expr.Const(Name.Of("Acc", "rec"), [Level.One, Level.One]),
+            nat, lt, Expr.Lam(n, nat, Expr.Lam(n, AccLt(Expr.BVar(0)), nat)), minor, Expr.BVar(0),
+            Expr.App(Expr.Const(Name.Of("wf"), []), Expr.BVar(0)))));
+        env.Add(new DefinitionDecl(Name.Of("Nat", "shiftLeft"), [], Expr.Arrow(nat, Expr.Arrow(nat, nat)), body,
+            ReducibilityHints.Regular(2), DefinitionSafety.Safe));
+        return env;
+    }
+
+    private static Expr Double(Expr e) => Expr.App(Expr.Const(Name.Of("double"), []), e);
+
+    /// <summary>
+    /// A definition whose termination proof rests on an axiom is still tested, rather than refused for being stuck. Lean
+    /// 4.22, 4.24 and 4.26 define gcd and the bitwise operations that way, and 0.11.6 rejected their libraries.
+    /// </summary>
+    [Fact]
+    public void ATerminationProofThatUsesAnAxiomDoesNotHideAnHonestOperation()
+    {
+        Environment env = ShiftByRecursionOnAProof((x, k, y, rec) => Double(rec(k)));
+        Assert.True(env.PrimitiveOk(Primitive.NatShiftLeft));
+
+        // The step that gets past the proof belongs to the test of the primitive. Checking a declaration stays as strict.
+        Expr shift = Expr.MkApp(Expr.Const(Name.Of("Nat", "shiftLeft"), []), Expr.NatLit(1), Expr.NatLit(4));
+        Assert.False(new TypeChecker(env) { SkipPrimitives = true }.IsDefEq(shift, Expr.NatLit(16)));
+        Assert.True(new TypeChecker(env).IsDefEq(shift, Expr.NatLit(16)));
+    }
+
+    /// <summary>Getting past the proof must not license a body that computes something else, or one that never ends.</summary>
+    [Fact]
+    public void AWellFoundedRecursionIsTestedForWhatItComputes()
+    {
+        Environment wrong = ShiftByRecursionOnAProof((x, k, y, rec) => rec(k));
+        Assert.False(wrong.PrimitiveOk(Primitive.NatShiftLeft));
+
+        // lt is false of itself here, so the axioms are inconsistent and the recursion can call itself forever.
+        Environment loop = ShiftByRecursionOnAProof((x, k, y, rec) => rec(y));
+        Assert.False(loop.PrimitiveOk(Primitive.NatShiftLeft));
+        Environment grow = ShiftByRecursionOnAProof((x, k, y, rec) => Double(rec(y)));
+        Assert.False(grow.PrimitiveOk(Primitive.NatShiftLeft));
+
+        Expr shift = Expr.MkApp(Expr.Const(Name.Of("Nat", "shiftLeft"), []), Expr.NatLit(1), Expr.NatLit(4));
+        Assert.False(new TypeChecker(wrong).IsDefEq(shift, Expr.NatLit(16)));
+        WithoutDefenses(() =>
+        {
+            Assert.True(new TypeChecker(wrong).IsDefEq(shift, Expr.NatLit(16)));
+            return 0;
+        });
+    }
+
+    /// <summary>
+    /// One proof may stand for another only if they are proofs. Where the file's <c>Acc</c> is data, two of its values can
+    /// differ, so the recursion stays stuck and the operation is not computed from its name.
+    /// </summary>
+    [Fact]
+    public void AnAccThatIsNotAPropositionIsNotReplaced()
+    {
+        Environment env = ShiftByRecursionOnAProof((x, k, y, rec) => Double(rec(k)), accIsAProposition: false);
+        Assert.False(env.PrimitiveOk(Primitive.NatShiftLeft));
+    }
+
     // ---------------------------------------------------------------- what a string literal expands through
 
     /// <summary>

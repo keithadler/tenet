@@ -228,11 +228,24 @@ public static class Primitives
             //  No clause form to check: div, mod and gcd are well-founded recursions and the bitwise operations
             //  recurse on a shifted argument, so an equation over free variables cannot reduce. These are
             //  checked at sampled values instead, which is weaker and is labelled as such by EquationsKnown.
-            _ => Samples(p).All(t => tc.IsDefEq(Ap2(Expr.NatLit(t.X), Expr.NatLit(t.Y)), Expr.NatLit(t.R))),
+            //  Evaluating one steps its recursion without looking into the termination proof, which may rest on an axiom.
+            _ => CheckSamples(env, p, f),
         };
 
         static Expr True() => Expr.Const(Name.Of("Bool", "true"), []);
         static Expr False() => Expr.Const(Name.Of("Bool", "false"), []);
+    }
+
+    /// <summary>
+    /// Evaluate the operation <paramref name="f"/> at its samples. This is a test of the definition and not a step in
+    /// checking a declaration, so it leaves nothing in a trace: <see cref="TypeChecker.ReplaceAccProofs"/> is not a rule
+    /// a replayer knows.
+    /// </summary>
+    private static bool CheckSamples(Environment env, Primitive p, Expr f)
+    {
+        using var untraced = new KernelTrace.Scope(null);
+        var tc = new TypeChecker(env) { SkipPrimitives = true, ReplaceAccProofs = true };
+        return Samples(p).All(t => tc.IsDefEq(Expr.MkApp(f, Expr.NatLit(t.X), Expr.NatLit(t.Y)), Expr.NatLit(t.R)));
     }
 
     /// <summary>

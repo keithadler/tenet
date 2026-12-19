@@ -49,6 +49,12 @@ public static class Trust
         Name.Of("Array"), Name.Of("Array", "mk"), Name.Of("UInt8"), Name.Of("UInt8", "ofNat"),
     ];
 
+    /// <summary>Accessibility, stepped through while a primitive defined by well-founded recursion is tested, and only if the file's own is a proposition that proves the step.</summary>
+    public static readonly Name[] AccNames =
+    [
+        Name.Of("Acc"), Name.Of("Acc", "intro"), Name.Of("Acc", "rec"),
+    ];
+
     /// <summary>The quotient block, and the <c>Eq</c> its types are stated against.</summary>
     public static readonly Name[] QuotNames =
     [
@@ -73,5 +79,5 @@ public static class Trust
 
     /// <summary>Every name above, in one list.</summary>
     public static IReadOnlyList<Name> Names { get; } =
-        [.. NatNames, .. BoolNames, .. StringNames, .. ByteArrayNames, .. QuotNames, .. AnnotationNames, .. CompiledNames, NestedPrefix];
+        [.. NatNames, .. BoolNames, .. StringNames, .. ByteArrayNames, .. AccNames, .. QuotNames, .. AnnotationNames, .. CompiledNames, NestedPrefix];
 }
