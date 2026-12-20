@@ -68,14 +68,29 @@ public class Flags438Tests
     public void AFormatThatDoesNotGoWithTheVersionIsAMismatch(string version, bool declaresFlags, bool mismatch) =>
         Assert.Equal(mismatch, LeanVersion.FlagsMismatch(version, declaresFlags) is not null);
 
+    /// <summary>A file that names Lean 4.38 without the features 4.38 declares cannot be checked by its own rules.</summary>
     [Theory]
-    [InlineData("flags438/flags438.ndjson", "\"version\":\"4.38.0-rc1\"}}}", "\"version\":\"4.37.1\"}}}")]
     [InlineData("eta437/eta437.ndjson", "\"version\":\"4.37.0-rc1\"}}}", "\"version\":\"4.38.0\"}}}")]
-    public void AnExportWhoseVersionAndFormatDisagreeIsDeclined(string file, string version, string claim)
+    public void AnExportFrom438WithoutTheFeaturesIsDeclined(string file, string version, string claim)
     {
         string text = ReplaceOnce(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", file)), version, claim);
         var ex = Assert.Throws<ExportFormatException>(() => CheckText(text));
         Assert.True(ex.UnsupportedFormat, ex.Message);
+    }
+
+    /// <summary>
+    /// The other way round is checked, by the 4.38 rules: the format carries everything they need, and the arena's
+    /// hand-written tests are format 3.2 files that still name Lean 4.36.
+    /// </summary>
+    [Theory]
+    [InlineData("flags438/flags438.ndjson", "\"version\":\"4.38.0-rc1\"}}}", "\"version\":\"4.36.0\"}}}")]
+    public void AnExportWithTheFeaturesIsCheckedWhateverLeanItNames(string file, string version, string claim)
+    {
+        string text = ReplaceOnce(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", file)), version, claim);
+        CheckResult r = CheckText(text);
+        Assert.Null(r.ReadError);
+        Assert.Empty(Failed(r));
+        Assert.True(r.Environment.Flags438);
     }
 
     // ---- what Lean 4.38 wrote
@@ -146,6 +161,7 @@ public class Flags438Tests
     [InlineData("\"007f80f\"")]
     [InlineData("\"007f80fg\"")]
     [InlineData("12")]
+    [InlineData("\"007F80FF\"")]   // uppercase: one spelling for each byte array, as Lean reads it
     public void AByteArrayLiteralThatIsNotHexIsMalformed(string value)
     {
         string text = File.ReadAllText(Fixture("flags438.ndjson"));

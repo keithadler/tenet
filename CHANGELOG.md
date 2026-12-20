@@ -6,6 +6,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+Four things the Lean Kernel Arena's 4.38 suite turned up in 0.12.0.
+- **A byte array literal in uppercase hex is refused.** `"byteArrayVal":"AB"` was read; lean4export writes lowercase
+  and Lean reads nothing else (arena `renovation/165_byteArrayHexUpper`).
+- **Arguments too deep to compare no longer fail a valid proof.** For `f a =?= f b` the arguments are compared before
+  `f` is unfolded. When that comparison ran out of stack the declaration was rejected, though unfolding `f` settles it:
+  the arena's `perf/discarded-argument-chain` has arguments that differ a million constructors down under a chain of
+  definitions that throws them away. The comparison now answers "not known" and the definitions are unfolded.
+- **A format 3.2 file is checked by the 4.38 rules whatever Lean it names.** 0.12.0 declined one that named an
+  earlier Lean, which is how the arena's hand-written tests are stamped, so 14 files that must be rejected were not
+  judged at all. A file that names Lean 4.38 without the features is still declined.
+
+### Changed
+- `packaging/arena/tenet.yaml` reports an export that cannot be read (exit 3: invalid UTF-8 in a name or string, a
+  malformed byte array) as a rejection, which is what the arena's tests of such files expect. The command line's own
+  exit codes are unchanged.
+
+### Fixed
 - The Linux download is the native binary again. Since 0.11.6 the trace writer used a JSON call that cannot be compiled
   ahead of time, and the release fell back to a bundle of 32 MB without saying so. An ordinary build now rejects such code,
   CI builds and runs the native binary on every change, and a release without it fails.

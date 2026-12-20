@@ -16,7 +16,7 @@ description: |
 url: https://github.com/keithadler/tenet
 ref: main
 rev: REPLACE_WITH_REV
-version: "0.11.1"
+version: "0.12.1"
 
 # Tenet checks declarations on several threads, so it has to say how many or the runner will
 # oversubscribe the machine and spoil everyone else's timings. Four, not twelve: measured on all of
@@ -39,6 +39,9 @@ run: |
   ./arena-bin/tenet check "$IN" --quiet --jobs 4 || c=$?
   case $c in
     0|1) exit $c ;;
+    # 3 is an export that could not be read to the end: invalid UTF-8, a malformed literal, no metadata.
+    # Whatever was read was checked, and the file as a whole is not a valid export, so it is rejected.
+    3)   exit 1 ;;
     4)   exit 2 ;;
     *)   exit 9 ;;
   esac

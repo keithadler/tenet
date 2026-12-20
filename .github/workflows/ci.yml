@@ -118,7 +118,7 @@ jobs:
           curl -sSfL -o tests.tar.gz https://arena.lean-lang.org/lean-arena-tests.tar.gz
           mkdir -p arena-tests && tar xzf tests.tar.gz -C arena-tests
 
-          # The mapping in packaging/arena/tenet.yaml, verbatim: 0 accept, 1 reject, 4 decline -> 2.
+          # The mapping in packaging/arena/tenet.yaml, verbatim: 0 accept, 1 reject, 3 unreadable -> 1, 4 decline -> 2.
           # `env -i` is deliberate. The arena runs the checker with whatever environment it has, and running
           # with none at all proves the binary needs nothing installed.
           # `|| c=$?` rather than a bare call: this step runs under `bash -e`, where a non-zero return ends
@@ -130,6 +130,7 @@ jobs:
             env -i "$PWD/arena-bin/tenet" check "$1" --quiet --jobs 4 >/dev/null 2>&1 || c=$?
             case $c in
               0|1) return $c ;;
+              3)   return 1 ;;
               4)   return 2 ;;
               *)   echo "::error::$1 gave exit $c, which is neither accept, reject nor decline"; return 9 ;;
             esac
