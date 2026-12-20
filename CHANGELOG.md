@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-19
+
 ### Fixed
 Four things the Lean Kernel Arena's 4.38 suite turned up in 0.12.0.
 - **A byte array literal in uppercase hex is refused.** `"byteArrayVal":"AB"` was read; lean4export writes lowercase

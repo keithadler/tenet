@@ -38,7 +38,7 @@ OK: 766950 checked in 10758 modules, 0 failed, 10758 modules mapped, 398.0s, 12 
 
 ## Status
 
-Version 0.12.0 (18 December 2026; [changelog](CHANGELOG.md)). Every rule of the reference kernel has a counterpart here. Tenet checks all
+Version 0.12.1 (19 December 2026; [changelog](CHANGELOG.md)). Every rule of the reference kernel has a counterpart here. Tenet checks all
 of Mathlib and its dependencies, 765,497 declarations in 10,726 modules, directly from the
 compiled `.olean` files in about six minutes on a laptop, with zero failures, deriving
 the recursors itself and comparing them field for field against Lean's own.
@@ -246,7 +246,7 @@ prover; this project only reads its export format.
 | Lean | 4.38.0-rc1, 4.37.1, 4.37.0-rc1, 4.36.0, 4.35.0, 4.34.1, 4.34.0, 4.33.1, 4.28.0, 4.24.0, 4.16.0, 4.12.0 | each toolchain's whole `Init` library checked in place, every push |
 | .NET | 10 (ships), 11 RC1 (tracked) | built and tested on both; 10 is the active LTS |
 | Platforms | Linux, macOS, Windows | build and test on every push |
-| Mathlib | master, on Lean 4.38.0-rc1 | 836,904 declarations in 11,541 modules, 0 failures (18 December 2026), checked nightly |
+| Mathlib | master, on Lean 4.38.0-rc1 | 837,022 declarations in 11,542 modules, 0 failures (19 December 2026), checked nightly |
 
 .NET 11 is tracked rather than targeted. It is a release candidate on the short-term support
 track, and the one difference that mattered was a default rather than the runtime: it turns on
