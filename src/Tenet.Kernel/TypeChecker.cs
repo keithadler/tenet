@@ -173,6 +173,11 @@ public sealed class TypeChecker
     private readonly HashSet<(Expr, Expr)> _success = new();
     private readonly HashSet<(Expr, Expr)> _failure = new();
 
+    // Pairs whose comparison ran out of stack while the arguments of two applications of one definition were being
+    // compared ahead of unfolding it, and whether such a comparison is under way. See TryArgsBeforeUnfold.
+    private HashSet<(Expr, Expr)>? _tooDeep;
+    private bool _probingArgs;
+
     private static readonly Name NatZero = Name.Of("Nat", "zero");
     private static readonly Name NatSucc = Name.Of("Nat", "succ");
     private static readonly Name NatAdd = Name.Of("Nat", "add");
@@ -1416,6 +1421,51 @@ public sealed class TypeChecker
 
     private static LBool ToLBool(bool b) => b ? LBool.True : LBool.False;
 
+    /// <summary>
+    /// The shortcut lazy delta takes for <c>f a =?= f b</c>: equal arguments settle it without unfolding <c>f</c>.
+    /// It is only a shortcut, and unfolding both sides is always a complete way on, so when the comparison of the
+    /// arguments runs out of stack the answer is "not known" (null) rather than a failed declaration. That happens
+    /// with arguments that differ only a million constructors down under a definition that throws them away.
+    /// The pairs that could not be compared are remembered, so the next definition in such a chain does not walk
+    /// the same depth again. Only the outermost such comparison recovers: one started deep in the stack has little
+    /// room left to unfold in.
+    /// </summary>
+    private bool? TryArgsBeforeUnfold(Expr tn, Expr sn)
+    {
+        if (!IsDefEqLevels(((ConstExpr)tn.GetAppFn()).Levels, ((ConstExpr)sn.GetAppFn()).Levels))
+        {
+            return false;
+        }
+        if (_probingArgs)
+        {
+            return IsDefEqArgs(tn, sn);
+        }
+        int mark = _trace?.Mark() ?? 0;
+        _probingArgs = true;
+        try
+        {
+            return IsDefEqArgs(tn, sn);
+        }
+        catch (RecursionLimitException)
+        {
+            _trace?.Rollback(mark);
+            _tooDeep ??= new HashSet<(Expr, Expr)>();
+            Expr t = tn;
+            Expr s = sn;
+            while (t is AppExpr ta && s is AppExpr sa)
+            {
+                _tooDeep.Add(OrderPair(ta.Arg, sa.Arg));
+                t = ta.Fn;
+                s = sa.Fn;
+            }
+            return null;
+        }
+        finally
+        {
+            _probingArgs = false;
+        }
+    }
+
     private bool IsDefEqArgs(Expr t, Expr s)
     {
         while (t is AppExpr ta && s is AppExpr sa)
@@ -1689,11 +1739,15 @@ public sealed class TypeChecker
                     // Same head with the same height: if the arguments agree we are done without unfolding.
                     if (!FailedBefore(tn, sn))
                     {
-                        if (IsDefEqLevels(((ConstExpr)tn.GetAppFn()).Levels, ((ConstExpr)sn.GetAppFn()).Levels) && IsDefEqArgs(tn, sn))
+                        bool? same = TryArgsBeforeUnfold(tn, sn);
+                        if (same == true)
                         {
                             return ReductionStatus.DefEqual;
                         }
-                        CacheFailure(tn, sn);
+                        if (same == false)
+                        {
+                            CacheFailure(tn, sn);
+                        }
                     }
                 }
                 if (Stats.Enabled)
@@ -2126,6 +2180,10 @@ public sealed class TypeChecker
         if (_cacheFailures && FailedBefore(t, s))
         {
             return false;
+        }
+        if (_probingArgs && _tooDeep is not null && _tooDeep.Contains(OrderPair(t, s)))
+        {
+            throw new RecursionLimitException();
         }
         bool r = IsDefEqCore(t, s);
         if (r)

@@ -639,7 +639,10 @@ public static class NdjsonReader
             throw new ExportFormatException(lineNo, $"export format {format} is not supported yet (the newest supported is {major}.{MaxFormatMinor})", unsupportedFormat: true);
         }
         bool flags = minor >= FlagsFormatMinor;
-        if (Tenet.Kernel.LeanVersion.FlagsMismatch(leanVersion, flags) is string mismatch)
+        // Only one way round is a mismatch here. A file whose format carries the features is checked by the 4.38
+        // rules whatever Lean it names (hand-written tests keep an older name), since those rules need nothing
+        // else from the file. A file from Lean 4.38 without them cannot be checked by its own rules at all.
+        if (!flags && Tenet.Kernel.LeanVersion.FlagsMismatch(leanVersion, flags) is string mismatch)
         {
             throw new ExportFormatException(lineNo, mismatch, unsupportedFormat: true);
         }
@@ -829,11 +832,20 @@ public static class NdjsonReader
         }
         try
         {
-            return Expr.ByteArrayLit(Convert.FromHexString(hex ?? throw new ExportFormatException(lineNo, "byteArrayVal must be a string")));
+            hex = hex ?? throw new ExportFormatException(lineNo, "byteArrayVal must be a string");
+            // Lowercase only, as lean4export writes it and Lean reads it: one spelling for each byte array.
+            foreach (char ch in hex)
+            {
+                if (ch is >= 'A' and <= 'F')
+                {
+                    throw new FormatException();
+                }
+            }
+            return Expr.ByteArrayLit(Convert.FromHexString(hex));
         }
         catch (FormatException)
         {
-            throw new ExportFormatException(lineNo, "byteArrayVal must be a string of hexadecimal digits, two for each byte");
+            throw new ExportFormatException(lineNo, "byteArrayVal must be a string of lowercase hexadecimal digits, two for each byte");
         }
     }
 
