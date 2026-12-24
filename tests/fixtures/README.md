@@ -21,6 +21,8 @@ Lean 4.34.0-rc2 toolchain (Apache License 2.0, Copyright Lean FRO and contributo
 is a nested inductive (it holds an `Array Syntax`), which the kernel checks through auxiliary types in a separate
 environment; it is here so the trace tests cover that path.
 
+`nested/nested-aux-ctor-name.control.ndjson` is the accepted twin of `invalid/nested-aux-ctor-name.ndjson`: the same inductive with the constructor field renamed off the `_nested` prefix. It is the control for `NestedAuxNameTests`, showing the reserved prefix is what gets the reproducer rejected (lean4#14616).
+
 Larger exports (`Init.Prelude`, `Init.Core`, all of `Init`) are generated, never
 committed. Set `TENET_EXPORTS` to a directory containing them to run the
 integration tests; see `docs/testing.md`.

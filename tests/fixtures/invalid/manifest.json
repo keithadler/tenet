@@ -147,6 +147,17 @@
       "defenseOff": "TENET_NO_PRIMITIVE_CHECK",
       "found": "Written while adding the Lean 4.38 rules, to attack the new accelerated operations. Lean's own kernel, which assumes the official prelude, accepts it.",
       "outcome": "rejected"
+    },
+    {
+      "file": "nested-aux-ctor-name.ndjson",
+      "why": "A plain inductive KNAux whose constructor field names _nested.KNHost_1, one of the auxiliary types the kernel derives while eliminating a nested inductive. Lean's own kernel rejects a constructor that names a _nested constant (lean4#14616): restore_nested can later give the stored constructor a type in a different universe than it was checked against, which is unsound. Tenet makes the same check (Inductive.CheckNoNestedAux). The companion def _nested.KNHost_1 has to be present for KNAux to reach that check, because an undeclared name trips the declaration-ordering guard first; Tenet's stricter whole-namespace reservation (reserved-namespace.ndjson) rejects that companion def as well, so the file is refused at both.",
+      "rejects": "KNAux",
+      "cascade": [
+        "_nested.KNHost_1"
+      ],
+      "defenseOff": null,
+      "found": "The export form of lean4#14616, the open item tenet's README noted had not been run. The full axiom-free proof of False this bug also enables cannot be captured as an export: it depends on transient equiv_manager defeq-cache state a fresh replay does not rebuild (leanprover/lean-kernel-arena#105), so this mirrors that arena test and upstream tests/elab/kernelNestedAuxName.lean. Produced by lean4export from Lean v4.30.0 (pre-fix), which accepts KNAux; Lean v4.36.0 rejects it with this message.",
+      "outcome": "rejected"
     }
   ]
 }
