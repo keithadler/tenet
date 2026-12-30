@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
 ### Added
 - **Exports checked on top of a library: `tenet check proof.ndjson --base Init.olean`.** Some tools export only what one
   proof added, such as [Leaner](https://github.com/Uncharted-Intelligence/leaner) with `--export-delta`, and every

@@ -153,7 +153,7 @@
       "why": "Declares an inductive Nat : Prop with constructors Nat.zero and Nat.succ, then k : Nat := 2. The literal check required the two constructors with the right names and types but not that Nat is a type, so 2 was taken for a number in a Nat whose elements are all equal by proof irrelevance, so 0 = 1.",
       "rejects": "k",
       "defenseOff": "TENET_NO_PRIMITIVE_CHECK",
-      "found": "Real bug, fixed in 0.12.2. Found by the Lean Kernel Arena's bad-prelude tests (#510, added 2026-12-20), which Tenet 0.12.1 accepted.",
+      "found": "Real bug, fixed in 0.13.0. Found by the Lean Kernel Arena's bad-prelude tests (#510, added 2026-12-20), which Tenet 0.12.1 accepted.",
       "outcome": "rejected"
     },
     {
@@ -161,7 +161,7 @@
       "why": "Declares Quot as an ordinary def, then the quotient constructor Quot.mk as a quot declaration. In the streaming checker the command line uses, checking a quot declaration re-derived the quotient in a scratch environment that hid all four quotient names, the file's own def Quot included, so Quot.mk was compared with the kernel's and passed while referring to the forged Quot.",
       "rejects": "Quot.mk",
       "defenseOff": null,
-      "found": "Real bug, fixed in 0.12.2. Found by the Lean Kernel Arena's bad-prelude tests (#510, added 2026-12-20), which Tenet 0.12.1 accepted.",
+      "found": "Real bug, fixed in 0.13.0. Found by the Lean Kernel Arena's bad-prelude tests (#510, added 2026-12-20), which Tenet 0.12.1 accepted.",
       "outcome": "rejected"
     },
     {
@@ -169,7 +169,7 @@
       "why": "Declares the quotient type Quot genuinely, Quot.mk as an axiom, then Quot.ind as a quot declaration. Checked in one pass, the quot declaration adds all four quotient constants and the axiom is a duplicate. The streaming checker the command line uses installs everything first and checked each quot declaration with the four names hidden, the forged axiom included, so it accepted the file; StreamingQuotientTests covers that path, where Quot and Quot.ind are rejected. The quotient's reduction also fired on the name Quot.mk whatever constant carried it.",
       "rejects": "Quot.mk",
       "defenseOff": null,
-      "found": "Real bug, fixed in 0.12.2. Found by the Lean Kernel Arena's bad-prelude tests (#510, added 2026-12-20), which Tenet 0.12.1 accepted.",
+      "found": "Real bug, fixed in 0.13.0. Found by the Lean Kernel Arena's bad-prelude tests (#510, added 2026-12-20), which Tenet 0.12.1 accepted.",
       "outcome": "rejected"
     }
   ]

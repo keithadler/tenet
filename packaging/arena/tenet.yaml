@@ -16,7 +16,7 @@ description: |
 url: https://github.com/keithadler/tenet
 ref: main
 rev: REPLACE_WITH_REV
-version: "0.12.1"
+version: "0.13.0"
 
 # Tenet checks declarations on several threads, so it has to say how many or the runner will
 # oversubscribe the machine and spoil everyone else's timings. Four, not twelve: measured on all of
