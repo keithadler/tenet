@@ -117,7 +117,8 @@ public static class Quot
     /// The application's head, already computed by the caller. Finding it means walking the whole
     /// application spine, and WhnfCore has it in hand before it ever calls in here.
     /// </param>
-    public static Expr? TryReduceRec(Expr e, ConstExpr fn, Func<Expr, Expr> whnf)
+    /// <param name="isQuot">Whether a name is the quotient constant of that kind, rather than something else of the same name.</param>
+    public static Expr? TryReduceRec(Expr e, ConstExpr fn, Func<Expr, Expr> whnf, Func<Name, QuotKind, bool> isQuot)
     {
         int mkPos, argPos;
         Rule rule;
@@ -137,13 +138,17 @@ public static class Quot
         {
             return null;
         }
+        if (!isQuot(fn.Name, rule == Rule.QuotLift ? QuotKind.Lift : QuotKind.Ind))
+        {
+            return null;
+        }
         e.GetAppArgs(out Expr[] args);
         if (args.Length <= mkPos)
         {
             return null;
         }
         Expr mk = whnf(args[mkPos]);
-        if (!(mk.GetAppFn() is ConstExpr mkFn && mkFn.Name.Equals(QuotMk) && mk.GetAppNumArgs() == 3))
+        if (!(mk.GetAppFn() is ConstExpr mkFn && mkFn.Name.Equals(QuotMk) && mk.GetAppNumArgs() == 3 && isQuot(QuotMk, QuotKind.Ctor)))
         {
             return null;
         }

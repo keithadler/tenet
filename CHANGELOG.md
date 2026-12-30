@@ -13,6 +13,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   - The export cannot declare a constant of the base again, and must come from the same Lean version.
   - The axioms the proofs use are printed, since a proof can use a `sorry` that is in the base and still be accepted.
 
+### Fixed
+Three files that must be rejected, from the Lean Kernel Arena's bad-prelude tests added on 2026-12-20, were accepted by
+0.12.1. Each checks an export from someone you do not trust; none affects a file Lean itself produced.
+- **A literal of a `Nat` that is a proposition is refused.** The literal check required `Nat` to have the constructors
+  `Nat.zero` and `Nat.succ` at the right types, but not to be a type: in an inductive `Nat : Prop` every literal is
+  equal to every other by proof irrelevance, so `0 = 1`. `Nat` must now be `Nat : Type` with no universe parameters
+  (arena `bad-prelude/nat-in-prop-lit`).
+- **The quotient's constants must all be the quotient's.** The command line checks a `quot` declaration by deriving the
+  quotient again with all four of its names hidden, and the file's own constants of those names were hidden too, so a
+  `def Quot` or an `axiom Quot.mk` next to genuine quotient constants was never compared (arena
+  `bad-prelude/forged-quot-def-prereq`, `bad-prelude/forged-quot-mk-axiom-prereq`). Each of those names the file
+  declares must now be the kernel's own quotient constant. Checking `.olean` files was not affected.
+- **The quotient's reduction applies only to the quotient's constants.** `Quot.lift f h (Quot.mk r a)` reduced to
+  `f a` whatever constants carried those names; it now reduces only when they are the quotient's own.
+
 ## [0.12.1] - 2026-12-19
 
 ### Fixed

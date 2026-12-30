@@ -669,6 +669,9 @@ public sealed class TypeChecker
     /// of the callees below used to walk it separately. On all of Init this path runs 14 million times and
     /// only 12% of those are a recursor at all, so the work done before that is decided is most of the work.
     /// </param>
+    /// <summary>The quotient's reduction applies only to the quotient's own constants, not to others of the same name.</summary>
+    private bool IsQuotConstant(Name n, QuotKind kind) => Env.Find(n) is QuotInfo q && q.Kind == kind;
+
     private Expr? ReduceRecursor(Expr e, Expr head, bool cheapRec, bool cheapProj)
     {
         if (head is not ConstExpr fn)
@@ -677,7 +680,7 @@ public sealed class TypeChecker
         }
         if (Env.QuotInitialized)
         {
-            Expr? q = Quot.TryReduceRec(e, fn, Whnf);
+            Expr? q = Quot.TryReduceRec(e, fn, Whnf, IsQuotConstant);
             if (q is not null)
             {
                 return q;
