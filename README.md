@@ -358,6 +358,7 @@ Tenet reads export format 3.x (NDJSON), layouts 3.0, 3.1 and 3.2 (Lean 4.38).
 | | |
 | --- | --- |
 | `tenet check FILE` | check every declaration of an export, a `.olean` module, or a built Lake project directory; `--jobs N` (default: all cores), `--only a,b`, `--fail-fast`, `--low-memory`, `--report out.json`, `--stats`, `--slow SECONDS`, `--verbose`, `--quiet` |
+| `--base Module.olean` | on `check`, for an export that leaves out the library it was written on: find the rest in this module and its imports, which are trusted, not checked. Prints the axioms used, so look for `sorryAx` |
 | `--trace OUT.ndjson` | on `check`, for export files: record the derivation behind every accepted declaration, for [tenet-zfc](https://github.com/keithadler/tenet-zfc) |
 | `tenet info FILE` | metadata and counts |
 | `tenet why TARGET NAME` | the chain from a declaration to each assumption it rests on, module by module |

@@ -34,6 +34,7 @@ _tenet() {
         '--slow[report declarations slower than this]:seconds:' \
         '--verbose[name each declaration before checking]' \
         '--low-memory[workstation collector: less memory, slower]' \
+        '--base[library an export was written on]:file:_files -g "*.olean"' \
         '--fail-fast[stop at the first failure]' \
         '--quiet[only the final line]' \
         '*:file:_files -g "*.(olean|ndjson)"'

@@ -12,7 +12,7 @@ _tenet() {
 
   case "${COMP_WORDS[1]}" in
     check)
-      COMPREPLY=( $(compgen -W "--all --only --jobs --fail-on-axiom --report --stats --slow --verbose --low-memory --fail-fast --quiet --timing --no-compare --lib --stack-mb --help" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--all --only --jobs --fail-on-axiom --report --stats --slow --verbose --low-memory --fail-fast --quiet --timing --no-compare --lib --base --stack-mb --help" -- "$cur") )
       ;;
     audit)      COMPREPLY=( $(compgen -W "--limit --json --help" -- "$cur") ) ;;
     axioms|why|statement) COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;

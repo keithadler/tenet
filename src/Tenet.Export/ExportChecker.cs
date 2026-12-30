@@ -50,6 +50,13 @@ public sealed class CheckOptions
     /// <see cref="Jobs"/> says, and bypasses the kernel's caches, so it is much slower than checking.
     /// </summary>
     public Action<Name, KernelTrace>? TraceDecl { get; init; }
+
+    /// <summary>
+    /// Constants the export was written on top of and leaves out, found by name, for an export that holds only what one
+    /// proof added to a library. They are trusted, not checked. The export may refer to them but not declare one again:
+    /// the base would then mean something other than what was checked when it was built. May be called concurrently.
+    /// </summary>
+    public Func<Name, ConstantInfo?>? Base { get; init; }
 }
 
 /// <summary>What the streaming checker learned about the export while reading it.</summary>
@@ -86,7 +93,7 @@ public static class ExportChecker
             return CheckParallel(file, options);
         }
         var result = new CheckResult();
-        var env = new Environment();
+        Environment env = NewEnvironment(options);
         file.UseRules(env);
         result.Environment = env;
         var total = Stopwatch.StartNew();
@@ -96,7 +103,15 @@ public static class ExportChecker
             index++;
             bool check = options.Only is null || ShouldCheck(decl, options.Only);
             var sw = Stopwatch.StartNew();
-            if (!check)
+            if (InBase(options, decl) is string clash)
+            {
+                result.Failures.Add(new CheckFailure(decl.DisplayName, decl.Kind, clash, sw.Elapsed));
+                if (!options.ContinueOnError)
+                {
+                    break;
+                }
+            }
+            else if (!check)
             {
                 AddUnchecked(env, decl);
                 result.Skipped++;
@@ -135,6 +150,37 @@ public static class ExportChecker
         }
         result.Elapsed = total.Elapsed;
         return result;
+    }
+
+    /// <summary>An empty environment, or one that finds in <see cref="CheckOptions.Base"/> what the export does not declare.</summary>
+    private static Environment NewEnvironment(CheckOptions options)
+    {
+        var env = new Environment();
+        if (options.Base is Func<Name, ConstantInfo?> find)
+        {
+            env.SetResolver(find);
+            if (find(Quot.QuotName) is QuotInfo && find(Quot.QuotLift) is QuotInfo)
+            {
+                env.MarkQuotInitialized();
+            }
+        }
+        return env;
+    }
+
+    /// <summary>Why <paramref name="decl"/> cannot be added on top of the base: it declares a name the base has. Null if it can.</summary>
+    private static string? InBase(CheckOptions options, ExportDecl decl)
+    {
+        if (options.Base is Func<Name, ConstantInfo?> find)
+        {
+            foreach (Name n in NamesOf(decl))
+            {
+                if (find(n) is not null)
+                {
+                    return $"'{n}' has already been declared in the base";
+                }
+            }
+        }
+        return null;
     }
 
     private static bool ShouldCheck(ExportDecl decl, HashSet<Name> only)
@@ -457,7 +503,7 @@ public static class ExportChecker
 
     private static CheckResult CheckParallel(ExportFile file, CheckOptions options)
     {
-        var env = new Environment();
+        Environment env = NewEnvironment(options);
         file.UseRules(env);
         using var tally = new Tally();
 
@@ -467,6 +513,13 @@ public static class ExportChecker
         for (int i = 0; i < file.Decls.Count; i++)
         {
             ExportDecl decl = file.Decls[i];
+            if (InBase(options, decl) is string clash)
+            {
+                // Its names keep the base's meaning, so they get no position: declarations before it may use them.
+                duplicates.Add(i);
+                tally.Failures.Add(new CheckFailure(decl.DisplayName, decl.Kind, clash, TimeSpan.Zero));
+                continue;
+            }
             bool dup = false;
             foreach (Name n in NamesOf(decl))
             {
@@ -726,7 +779,7 @@ public static class ExportChecker
     {
         options ??= new CheckOptions();
         int jobs = Math.Max(1, options.Jobs);
-        var env = new Environment();
+        Environment env = NewEnvironment(options);
         using var tally = new Tally();
         var position = new System.Collections.Concurrent.ConcurrentDictionary<Name, int>();
         var file = new ExportFile();
@@ -745,6 +798,14 @@ public static class ExportChecker
                     if (i == 0)
                     {
                         file.UseRules(env);
+                    }
+                    if (InBase(options, decl) is string clash)
+                    {
+                        lock (tally.Sync)
+                        {
+                            tally.Failures.Add(new CheckFailure(decl.DisplayName, decl.Kind, clash, TimeSpan.Zero));
+                        }
+                        return;
                     }
                     bool dup = false;
                     foreach (Name n in NamesOf(decl))
@@ -805,7 +866,7 @@ public static class ExportChecker
                     continue;
                 }
                 ExportDecl decl = item.Decl;
-                CheckOne(env, decl, () => CheckOrderStreaming(decl, item.Index, position), options, tally, () => declCount);
+                CheckOne(env, decl, () => CheckOrderStreaming(decl, item.Index, position, options.Base), options, tally, () => declCount);
             }
         });
 
@@ -829,7 +890,7 @@ public static class ExportChecker
     /// In streaming mode a name that is not yet positioned is declared later (or never): every constant that
     /// precedes this declaration was positioned before the declaration was queued.
     /// </summary>
-    private static void CheckOrderStreaming(ExportDecl decl, int index, System.Collections.Concurrent.ConcurrentDictionary<Name, int> position)
+    private static void CheckOrderStreaming(ExportDecl decl, int index, System.Collections.Concurrent.ConcurrentDictionary<Name, int> position, Func<Name, ConstantInfo?>? inBase)
     {
         HashSet<Name>? allowed = SelfBlockNames(decl);
         foreach (Expr e in ExprsOf(decl))
@@ -840,7 +901,11 @@ public static class ExportChecker
                 {
                     if (!position.TryGetValue(c.Name, out int p))
                     {
-                        throw new KernelException($"'{decl.DisplayName}' refers to '{c.Name}', which is not declared before it");
+                        if (inBase?.Invoke(c.Name) is not null)
+                        {
+                            return true;
+                        }
+                        throw new KernelException($"'{decl.DisplayName}' refers to '{c.Name}', which is not declared before it{(inBase is null ? "" : " or in the base")}");
                     }
                     if (p > index)
                     {

@@ -47,6 +47,9 @@ internal static class Program
           --report <file.json>        also write the outcome (counts, failures, slow declarations) as JSON
           --trace <file.ndjson>       record the derivation of every accepted declaration (export files only;
                                         sequential and uncached, so much slower; for github.com/keithadler/tenet-zfc)
+          --base <Module.olean>       for an export that leaves out the library it was written on: find what it uses in this
+                                        module and its imports, which are trusted, not checked; repeatable, and --lib
+                                        adds library roots. The Lean versions must match
           --jobs <n>                  check n declarations concurrently (default: number of cores; 1 = sequential)
           --slow <seconds>            report declarations slower than this (default 1)
           --stack-mb <n>              stack size for each checking thread, in MB (default 512)
@@ -1605,10 +1608,26 @@ internal static class Program
         int jobs = System.Environment.ProcessorCount;
         string? report = null;
         string? tracePath = null;
+        var bases = new List<string>();
+        var libs = new List<string>();
         for (int i = 1; i < args.Length; i++)
         {
             switch (args[i])
             {
+                case "--base":
+                    if (++i >= args.Length || !args[i].EndsWith(".olean", StringComparison.Ordinal))
+                    {
+                        return Fail("--base needs an .olean file");
+                    }
+                    bases.Add(args[i]);
+                    break;
+                case "--lib":
+                    if (++i >= args.Length)
+                    {
+                        return Fail("--lib needs a directory");
+                    }
+                    libs.Add(args[i]);
+                    break;
                 case "--trace":
                     if (++i >= args.Length)
                     {
@@ -1678,6 +1697,20 @@ internal static class Program
         {
             return Fail($"no such file: {path}");
         }
+        if (bases.Count == 0 && libs.Count > 0)
+        {
+            return Fail("--lib on an export needs --base");
+        }
+        if (bases.Count > 0 && tracePath is not null)
+        {
+            return Fail("--trace needs an export that holds everything it uses, so it cannot be used with --base");
+        }
+        string? baseError = null;
+        using Tenet.Olean.OleanChecker? baseModules = bases.Count == 0 ? null : LoadBase(path, bases, libs, out baseError);
+        if (bases.Count > 0 && baseModules is null)
+        {
+            return Fail(baseError!);
+        }
 
         var lastReport = Stopwatch.StartNew();
         var reportLock = new object();
@@ -1688,6 +1721,7 @@ internal static class Program
         {
             TraceDecl = traceWriter is null ? null : (name, trace) => traceWriter.WriteDecl(name, trace),
             Only = only,
+            Base = baseModules is null ? null : baseModules.Resolve,
             ContinueOnError = !failFast,
             CompareInductive = compare,
             SlowThreshold = TimeSpan.FromSeconds(slow),
@@ -1789,9 +1823,81 @@ internal static class Program
         // The same goes for a file in a format newer than Tenet reads, where nothing was checked at all.
         bool declined = result.Failures.Count > 0 ? result.Failures.All(f => f.Unsupported) && result.ReadError is not { UnsupportedFormat: true }
             : result.ReadError is { UnsupportedFormat: true };
+        if (baseModules is not null)
+        {
+            // Said even with --quiet: both are part of what the verdict means. A proof may use a sorry that is in the base.
+            Console.WriteLine($"  on top of {string.Join(", ", bases.Select(Path.GetFileName))} and imports: {baseModules.Modules.Count} modules, trusted and not checked");
+            if (result.Success)
+            {
+                var (axioms, _) = Replay.AxiomsOf(result.Environment.Find, result.Environment.OwnConstants.Select(c => c.Name));
+                Console.WriteLine("  axioms used: " + (axioms.Count == 0 ? "none" : string.Join(", ", axioms)));
+            }
+        }
+        int constants = baseModules is null ? result.Environment.Count : result.Environment.OwnConstants.Count;
         string verdict = declined ? "DECLINED" : result.Failures.Count > 0 ? "FAILED" : result.ReadError is not null ? "INCOMPLETE" : "OK";
-        Console.WriteLine($"{verdict}: {result.Checked} checked, {result.Failures.Count} failed, {result.Skipped} skipped, {result.Environment.Count} constants, {result.Elapsed.TotalSeconds:F1}s, {jobs} job{(jobs == 1 ? "" : "s")}");
+        Console.WriteLine($"{verdict}: {result.Checked} checked, {result.Failures.Count} failed, {result.Skipped} skipped, {constants} constants, {result.Elapsed.TotalSeconds:F1}s, {jobs} job{(jobs == 1 ? "" : "s")}");
         return declined ? 4 : result.Failures.Count > 0 ? 1 : result.ReadError is not null ? 3 : 0;
+    }
+
+    /// <summary>Map the modules an export was written on top of, or say why they cannot be used.</summary>
+    private static Tenet.Olean.OleanChecker? LoadBase(string export, List<string> bases, List<string> libs, out string? error)
+    {
+        error = bases.Where(b => !File.Exists(b)).Select(b => $"no such file: {b}").FirstOrDefault();
+        if (error is not null)
+        {
+            return null;
+        }
+        var search = new Tenet.Olean.LeanSearchPath();
+        libs.ForEach(search.Add);
+        search.AddFromEnvironment();
+        bases.ForEach(search.AddAroundOleanFile);
+        var checker = new Tenet.Olean.OleanChecker(search);
+        try
+        {
+            foreach (string b in bases)
+            {
+                checker.Load([(search.ModuleNameOf(b), b)]);
+            }
+            // The rules a file is checked by follow its Lean version, so both halves have to be of one version.
+            ExportMeta? meta = MetaOf(export);
+            if (meta is null)
+            {
+                error = "the export does not say which Lean wrote it, so it cannot be matched with a base";
+            }
+            else if (checker.Modules.Values.FirstOrDefault(m => m.LeanVersion != meta.LeanVersion || m.DeclaresFlags != meta.DeclaresFlags) is { } other)
+            {
+                error = $"the export was written by Lean {meta.LeanVersion} (format {meta.FormatVersion}), but the base has modules of Lean {other.LeanVersion}";
+            }
+            else
+            {
+                return checker;
+            }
+        }
+        catch (Exception e) when (e is Tenet.Olean.OleanFormatException or FileNotFoundException or KernelException)
+        {
+            error = e.Message;
+        }
+        checker.Dispose();
+        return null;
+    }
+
+    /// <summary>The metadata in force when an export's first declaration is read, which is what picks its rules.</summary>
+    private static ExportMeta? MetaOf(string export)
+    {
+        var file = new ExportFile();
+        try
+        {
+            using FileStream fs = File.OpenRead(export);
+            NdjsonReader.ReadStreaming(fs, file, _ => throw new OperationCanceledException());
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ExportFormatException)
+        {
+            // The check reads the file again and reports this with everything before it.
+        }
+        return file.Meta;
     }
 
     /// <summary>

@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Exports checked on top of a library: `tenet check proof.ndjson --base Init.olean`.** Some tools export only what one
+  proof added, such as [Leaner](https://github.com/Uncharted-Intelligence/leaner) with `--export-delta`, and every
+  reference to the library then failed. With `--base` they are found in the compiled module and its imports.
+  - The base is trusted, not checked; `tenet check Init.olean --all` checks it.
+  - The export cannot declare a constant of the base again, and must come from the same Lean version.
+  - The axioms the proofs use are printed, since a proof can use a `sorry` that is in the base and still be accepted.
+
 ## [0.12.1] - 2026-12-19
 
 ### Fixed

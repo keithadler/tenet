@@ -523,13 +523,15 @@ public static class Replay
     /// tell an in-progress sentinel from a finished answer, and an inductive read from an importing module comes
     /// back with fewer axioms than the same inductive read from the module that defines it.
     /// </summary>
-    public static (SortedSet<Name> Axioms, long Visited) AxiomsOf(Func<Name, ConstantInfo?> find, Name start)
+    public static (SortedSet<Name> Axioms, long Visited) AxiomsOf(Func<Name, ConstantInfo?> find, Name start) => AxiomsOf(find, [start]);
+
+    /// <summary>The axioms any of <paramref name="starts"/> depends on, in one walk.</summary>
+    public static (SortedSet<Name> Axioms, long Visited) AxiomsOf(Func<Name, ConstantInfo?> find, IEnumerable<Name> starts)
     {
         var axioms = new SortedSet<Name>();
         var seen = new HashSet<Name>();
-        var todo = new Stack<Name>();
+        var todo = new Stack<Name>(starts);
         long visited = 0;
-        todo.Push(start);
         while (todo.Count > 0)
         {
             Name cur = todo.Pop();
