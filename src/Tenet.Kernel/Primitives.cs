@@ -120,7 +120,10 @@ public static class Primitives
         // Nat itself has to be the two-constructor type the literal representation assumes. This is what makes a
         // numeric literal mean a number: without it, `3` is a term of whatever the environment happens to call
         // Nat, and if that is a proposition then `3` is a proof of it.
-        if (natInd.NumParams != 0 || natInd.NumIndices != 0 || natInd.Ctors.Length != 2
+        // It has to be a type, too: an inductive `Nat : Prop` with these two constructors has every literal equal to
+        // every other by proof irrelevance, so `0 = 1`.
+        if (natInd.LevelParams.Length != 0 || !natInd.Type.Equals(Expr.Sort(Level.One))
+            || natInd.NumParams != 0 || natInd.NumIndices != 0 || natInd.Ctors.Length != 2
             || !natInd.Ctors[0].Equals(Name.Of("Nat", "zero")) || !natInd.Ctors[1].Equals(Name.Of("Nat", "succ")))
         {
             return false;

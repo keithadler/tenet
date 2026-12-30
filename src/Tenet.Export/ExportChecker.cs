@@ -751,6 +751,20 @@ public static class ExportChecker
                     Environment scratch = env.CreateChild([Quot.QuotName, Quot.QuotMk, Quot.QuotLift, Quot.QuotInd]);
                     scratch.Add(new QuotDecl());
                     CompareQuot(scratch, q);
+                    // The scratch environment hides every quotient name, the file's own included. Each one the file has
+                    // already declared must be the kernel's: a `def Quot` or an `axiom Quot.mk` next to genuine quotient
+                    // constants would otherwise be taken for the quotient, and the quotient's reduction fires by name.
+                    foreach (Name n in (Name[])[Quot.QuotName, Quot.QuotMk, Quot.QuotLift, Quot.QuotInd])
+                    {
+                        if (env.Find(n) is ConstantInfo own)
+                        {
+                            var kernel = (QuotInfo)scratch.Get(n);
+                            if (own is not QuotInfo oq || oq.Kind != kernel.Kind || !Name.ListEquals(oq.LevelParams, kernel.LevelParams) || !oq.Type.Equals(kernel.Type))
+                            {
+                                throw new KernelException($"'{n}' is declared as {own.KindName}, not as the quotient's own constant; the quotient's constants must all come from its declaration");
+                            }
+                        }
+                    }
                     break;
                 }
             case ExportInductive ind:
